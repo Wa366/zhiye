@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">知页</string>
+    <string name="loading">正在启动知页…</string>
+    <string name="error_title">暂时无法启动知页</string>
+    <string name="error_message">%1$s</string>
+    <string name="retry">重试</string>
+    <string name="choose_file">选择要导入的文件</string>
+    <string name="file_picker_unavailable">没有可用的文件管理器</string>
+    <string name="external_link_error">无法打开外部链接</string>
+    <string name="download_in_progress">请先完成当前文件的保存</string>
+    <string name="download_save_unavailable">没有可用的文件保存位置</string>
+    <string name="download_failed">保存失败：%1$s</string>
+    <string name="download_saved">已保存：%1$s</string>
+</resources>

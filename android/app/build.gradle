@@ -1,0 +1,103 @@
+plugins {
+    id 'com.android.application'
+    id 'com.chaquo.python'
+}
+
+def keystoreProperties = new Properties()
+def keystorePropertiesFile = rootProject.file('keystore.properties')
+if (keystorePropertiesFile.exists()) {
+    keystoreProperties.load(new FileInputStream(keystorePropertiesFile))
+}
+
+def repoRoot = rootProject.projectDir.parentFile
+def generatedPython = layout.buildDirectory.dir('generated/zhiye-python').get().asFile
+def generatedAssets = layout.buildDirectory.dir('generated/zhiye-assets').get().asFile
+
+def syncZhiyePython = tasks.register('syncZhiyePython', Sync) {
+    from(new File(repoRoot, 'zhiye')) {
+        include '**/*.py'
+        exclude '**/__pycache__/**'
+    }
+    into(new File(generatedPython, 'zhiye'))
+}
+
+def syncZhiyeAssets = tasks.register('syncZhiyeAssets', Sync) {
+    from(new File(repoRoot, 'zhiye/static'))
+    into(new File(generatedAssets, 'zhiye/static'))
+}
+
+tasks.named('preBuild').configure {
+    dependsOn(syncZhiyePython, syncZhiyeAssets)
+}
+
+tasks.configureEach { task ->
+    if (task.name.startsWith('merge') && task.name.endsWith('PythonSources')) {
+        task.dependsOn(syncZhiyePython)
+    }
+    if (task.name.startsWith('merge') && task.name.endsWith('Assets')) {
+        task.dependsOn(syncZhiyeAssets)
+    }
+}
+
+android {
+    namespace 'com.zhiye.app'
+    compileSdk 36
+    buildToolsVersion '36.0.0'
+
+    defaultConfig {
+        applicationId 'com.zhiye.app'
+        minSdk 24
+        targetSdk 34
+        versionCode 4
+        versionName '1.0.0'
+        ndk {
+            abiFilters 'arm64-v8a'
+        }
+    }
+
+    signingConfigs {
+        release {
+            storeFile rootProject.file(keystoreProperties.getProperty('storeFile'))
+            storePassword keystoreProperties.getProperty('storePassword')
+            keyAlias keystoreProperties.getProperty('keyAlias')
+            keyPassword keystoreProperties.getProperty('keyPassword')
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.release
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    sourceSets {
+        getByName('main') {
+            assets.srcDirs += [generatedAssets]
+        }
+    }
+}
+
+chaquopy {
+    defaultConfig {
+        version = '3.13'
+        buildPython('F:/python学习/python.exe')
+        pip {
+            if (project.hasProperty('zhiyeNoPipCache')) {
+                options('--no-cache-dir')
+            }
+            options('--find-links', '../third_party')
+            install('-r', 'requirements.txt')
+        }
+    }
+    sourceSets {
+        getByName('main') {
+            srcDir(generatedPython.path)
+        }
+    }
+}

@@ -1,0 +1,21 @@
+# Android build dependencies for Zhiye (Python 3.13, Pydantic v1 compatible).
+# Native Android wheels come from https://chaquo.com/pypi-13.1/;
+# pure-Python and other packages come from PyPI.
+fastapi==0.115.14
+pydantic==1.10.24
+starlette==0.46.2
+uvicorn==0.58.0
+httpx==0.28.1
+beautifulsoup4==4.15.0
+soupsieve==4.1.6
+lxml==5.3.0
+Pillow==11.0.0
+XlsxWriter==3.3.7
+pypdf==7.4.2
+python-docx==1.2.0
+python-pptx==1.0.2
+python-multipart==0.0.37
+certifi==2026.11.20
+anyio==4.16.0
+typing-extensions==4.16.0
+jieba==0.42.1
