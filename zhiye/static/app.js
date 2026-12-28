@@ -856,6 +856,8 @@
     }
     var input = byId('file-input');
     if (input && meta.supported_extensions) input.accept = meta.supported_extensions.join(',');
+    var aboutVersion = byId('about-version');
+    if (aboutVersion && meta.version) aboutVersion.textContent = '知页 ' + meta.version;
   }
 
   function showView(view, options) {

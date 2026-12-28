@@ -35,7 +35,7 @@ def test_health_meta_and_empty_library(api):
     assert api.get("/api/health").json() == {
         "ok": True,
         "app": "知页",
-        "version": "1.2.0",
+        "version": "1.2.1",
     }
 
     meta = api.get("/api/meta").json()
@@ -1221,3 +1221,14 @@ def test_notes_crud_linking_validation_and_document_deletion(api):
     assert api.get("/api/notes/" + standalone_id).status_code == 404
     assert api.get("/api/notes").json()["notes"][0]["id"] == note_id
     assert api.get("/api/stats").json()["notes"] == 1
+
+
+def test_ai_settings_about_card_has_author_and_download_site(api):
+    home = api.get("/")
+    assert home.status_code == 200
+    assert "关于知页" in home.text
+    assert "任君言" in home.text
+    assert "91494020253" in home.text
+    assert "https://wa366.github.io/zhiye-download/" in home.text
+    assert "官方下载网站" in home.text
+    assert home.text.index("关于知页") > home.text.index('id="settings-form"')
