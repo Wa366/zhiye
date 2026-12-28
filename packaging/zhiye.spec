@@ -37,6 +37,7 @@ a = Analysis(
     datas=[
         (str(ROOT / "zhiye" / "static"), "zhiye/static"),
         (str(ASSETS), "assets"),
+        (str(ROOT / "dist" / "zhiye-updater.exe"), "."),
     ],
     hiddenimports=hiddenimports,
     hookspath=[],

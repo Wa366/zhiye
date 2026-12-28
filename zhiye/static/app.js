@@ -30,6 +30,17 @@
     sync: {
       info: null
     },
+    update: {
+      info: null,
+      checking: false,
+      action: '',
+      autoInstall: false,
+      pollToken: 0,
+      pollTimer: null,
+      pollFailures: 0,
+      pollErrorShown: false,
+      dismissedVersion: ''
+    },
     notes: {
       items: [],
       activeId: null,
@@ -7057,6 +7068,376 @@
     });
   }
 
+  var UPDATE_DOWNLOAD_PAGE = 'https://wa366.github.io/zhiye-download/';
+  var UPDATE_DISMISS_KEY = 'zhiye.update.dismissed';
+
+  function updatePercent(info) {
+    var value = info && info.progress ? Number(info.progress.percent) : 0;
+    if (!isFinite(value)) value = 0;
+    return Math.max(0, Math.min(100, Math.round(value)));
+  }
+
+  function updateVersionLabel(version) {
+    return version ? 'v' + String(version) : '';
+  }
+
+  function updateStatusText(info) {
+    if (!info || !info.state || info.state === 'idle') return '尚未检查更新。';
+    if (info.state === 'checking') return '正在检查更新…';
+    if (info.state === 'error') return info.error || info.message || '检查更新失败，请稍后重试。';
+    if (info.state === 'up_to_date') return '当前已是最新版本（' + updateVersionLabel(info.current) + '）。';
+    if (info.state === 'available') return '发现新版本 ' + updateVersionLabel(info.latest) + '（当前 ' + updateVersionLabel(info.current) + '）。';
+    if (info.state === 'downloading') return '正在下载 ' + updateVersionLabel(info.latest) + '… ' + updatePercent(info) + '%';
+    if (info.state === 'ready') return '新版本 ' + updateVersionLabel(info.latest) + ' 已下载并通过校验。';
+    if (info.state === 'installing') return info.message || '正在安装更新…';
+    return info.message || '';
+  }
+
+  function updateBannerText(info) {
+    if (!info || !info.has_update) return '';
+    if (info.state === 'error') return info.error || info.message || '更新时遇到问题，请稍后重试。';
+    if (info.state === 'downloading') return '正在下载更新包… ' + updatePercent(info) + '%';
+    if (info.state === 'ready') {
+      if (info.install_mode === 'apk') return '更新包已下载并通过校验，点击安装后请在系统界面确认。';
+      return '更新包已下载并通过校验。安装时知页会退出，完成后自动重新启动。';
+    }
+    if (info.state === 'installing') return info.message || '正在安装更新…';
+    if (info.state === 'available') {
+      return '当前版本 ' + updateVersionLabel(info.current) + '，最新版本 ' + updateVersionLabel(info.latest) + '。';
+    }
+    return info.message || '';
+  }
+
+  function updateActionLabel(info) {
+    if (!info || !info.has_update) return '';
+    if (!info.can_install) return '前往下载网站';
+    if (state.update.action === 'download') return '准备下载…';
+    if (state.update.action === 'install') return '准备安装…';
+    if (info.state === 'downloading') {
+      var percent = updatePercent(info);
+      return percent > 0 ? '下载中 ' + percent + '%' : '下载中…';
+    }
+    if (info.state === 'ready') return '安装更新';
+    if (info.state === 'installing') return '正在安装…';
+    return '立即更新';
+  }
+
+  function updateActionDisabled(info) {
+    if (!info || !info.has_update) return true;
+    if (!info.can_install) return false;
+    return !!state.update.action || !!state.update.checking || info.state === 'checking' ||
+      info.state === 'downloading' || info.state === 'installing';
+  }
+
+  function updateCheckDisabled(info) {
+    return !!state.update.checking || !!state.update.action ||
+      !!(info && (info.state === 'checking' || info.state === 'downloading' || info.state === 'installing'));
+  }
+
+  function readDismissedUpdateVersion() {
+    if (state.update.dismissedVersion) return state.update.dismissedVersion;
+    try {
+      var stored = window.sessionStorage.getItem(UPDATE_DISMISS_KEY);
+      if (stored) {
+        state.update.dismissedVersion = stored;
+        return stored;
+      }
+    } catch (e) {}
+    return '';
+  }
+
+  function dismissUpdateBanner() {
+    var info = state.update.info || {};
+    var latest = info.latest ? String(info.latest) : '';
+    if (latest) {
+      state.update.dismissedVersion = latest;
+      try { window.sessionStorage.setItem(UPDATE_DISMISS_KEY, latest); } catch (e) {}
+    }
+    var banner = byId('update-banner');
+    if (banner) banner.hidden = true;
+  }
+
+  function renderUpdate() {
+    var info = state.update.info;
+    var data = info || {};
+    var latest = data.latest ? String(data.latest) : '';
+    var current = data.current || (state.meta && state.meta.version) || '';
+    var hasUpdate = !!data.has_update;
+
+    var status = byId('update-status');
+    if (status) {
+      status.textContent = updateStatusText(info);
+      status.classList.toggle('is-error', !!info && info.state === 'error');
+    }
+
+    var meta = byId('update-meta');
+    if (meta) {
+      var parts = [];
+      if (current) parts.push('当前版本 ' + updateVersionLabel(current));
+      if (latest) parts.push('最新版本 ' + updateVersionLabel(latest));
+      meta.textContent = parts.join(' · ');
+      meta.hidden = parts.length === 0;
+    }
+
+    var percent = updatePercent(data);
+    if (data.state === 'ready' || data.state === 'installing') percent = 100;
+    var showProgress = hasUpdate && (data.state === 'downloading' || data.state === 'ready' || data.state === 'installing');
+    var progress = byId('update-progress');
+    var fill = byId('update-progress-fill');
+    if (progress) {
+      progress.hidden = !showProgress;
+      if (showProgress) progress.setAttribute('aria-valuenow', String(percent));
+      if (fill) fill.style.width = showProgress ? percent + '%' : '0%';
+    }
+
+    var hint = byId('update-hint');
+    if (hint) {
+      var hintText = hasUpdate ? (data.install_hint || '') : '';
+      hint.textContent = hintText;
+      hint.hidden = !hintText;
+    }
+
+    var installBtn = byId('update-install-btn');
+    if (installBtn) {
+      installBtn.hidden = !hasUpdate;
+      installBtn.textContent = hasUpdate ? updateActionLabel(data) : '';
+      installBtn.disabled = updateActionDisabled(data);
+    }
+
+    var releaseLink = byId('update-release-link');
+    if (releaseLink) {
+      var showRelease = !!latest;
+      releaseLink.hidden = !showRelease;
+      if (showRelease) {
+        var releaseUrl = /^https?:\/\//i.test(String(data.release_url || ''))
+          ? String(data.release_url)
+          : 'https://github.com/Wa366/zhiye-download/releases/latest';
+        releaseLink.setAttribute('href', releaseUrl);
+      }
+    }
+
+    var actions = byId('update-actions');
+    if (actions) actions.hidden = !hasUpdate && !latest;
+
+    var checkBtn = byId('update-check-btn');
+    if (checkBtn) {
+      checkBtn.textContent = state.update.checking ? '检查中…' : '检查更新';
+      checkBtn.disabled = updateCheckDisabled(info);
+    }
+
+    var banner = byId('update-banner');
+    var dismissed = readDismissedUpdateVersion();
+    var showBanner = hasUpdate && !!latest && dismissed !== latest;
+    if (banner) banner.hidden = !showBanner;
+    if (showBanner) {
+      var bannerTitle = byId('update-banner-title');
+      if (bannerTitle) {
+        bannerTitle.textContent = data.state === 'error'
+          ? '新版本 ' + updateVersionLabel(latest) + ' 更新遇到问题'
+          : '发现新版本 ' + updateVersionLabel(latest);
+      }
+      var bannerText = byId('update-banner-text');
+      if (bannerText) bannerText.textContent = updateBannerText(data);
+      var bannerPrimary = byId('update-banner-primary');
+      if (bannerPrimary) {
+        bannerPrimary.textContent = updateActionLabel(data);
+        bannerPrimary.disabled = updateActionDisabled(data);
+      }
+    }
+  }
+
+  function openExternalUpdateUrl(url) {
+    var target = String(url || '');
+    if (!/^https?:\/\//i.test(target)) target = UPDATE_DOWNLOAD_PAGE;
+    var bridge = window.ZhiyeAndroid;
+    if (bridge && typeof bridge.openExternalUrl === 'function') {
+      try {
+        bridge.openExternalUrl(target);
+        return;
+      } catch (e) {}
+    }
+    window.open(target, '_blank', 'noopener');
+  }
+
+  function openUpdateDownloadPage() {
+    var info = state.update.info || {};
+    openExternalUpdateUrl(info.download_page || UPDATE_DOWNLOAD_PAGE);
+  }
+
+  function stopUpdatePolling() {
+    state.update.pollToken += 1;
+    if (state.update.pollTimer) {
+      clearTimeout(state.update.pollTimer);
+      state.update.pollTimer = null;
+    }
+    state.update.pollFailures = 0;
+    state.update.pollErrorShown = false;
+  }
+
+  function startUpdatePolling() {
+    stopUpdatePolling();
+    var token = state.update.pollToken;
+
+    function tick() {
+      if (token !== state.update.pollToken) return;
+      state.update.pollTimer = null;
+      api('/api/update/status', { timeout: 15000 }).then(function (result) {
+        if (token !== state.update.pollToken) return;
+        state.update.pollFailures = 0;
+        state.update.pollErrorShown = false;
+        state.update.info = result || {};
+        renderUpdate();
+        if (state.update.info.state === 'downloading') {
+          state.update.pollTimer = setTimeout(tick, 700);
+        } else if (state.update.info.state === 'ready' && state.update.autoInstall && state.update.info.can_install) {
+          state.update.autoInstall = false;
+          installUpdateNow();
+        } else {
+          state.update.autoInstall = false;
+        }
+      }).catch(function () {
+        if (token !== state.update.pollToken) return;
+        state.update.pollFailures += 1;
+        if (state.update.pollFailures >= 3 && !state.update.pollErrorShown) {
+          state.update.pollErrorShown = true;
+          toast('无法获取更新进度，正在重试。', 'info');
+        }
+        state.update.pollTimer = setTimeout(tick, 1500);
+      });
+    }
+
+    state.update.pollTimer = setTimeout(tick, 300);
+  }
+
+  async function refreshUpdateStatus() {
+    try {
+      var result = await api('/api/update/status', { timeout: 20000 });
+      state.update.info = result || {};
+      renderUpdate();
+      if (state.update.info.state === 'downloading') startUpdatePolling();
+    } catch (e) {}
+  }
+
+  async function checkForUpdate(force, silent) {
+    if (state.update.checking) return;
+    var info = state.update.info || {};
+    if (state.update.action || info.state === 'downloading' || info.state === 'installing') return;
+    state.update.checking = true;
+    renderUpdate();
+    try {
+      var result = await api('/api/update/check' + (force ? '?force=1' : ''), { timeout: 20000 });
+      state.update.info = result || {};
+      state.update.checking = false;
+      renderUpdate();
+      var next = state.update.info;
+      if (!silent) {
+        if (next.has_update) toast('发现新版本 ' + updateVersionLabel(next.latest) + '。', 'info');
+        else if (next.state === 'up_to_date') toast('当前已是最新版本。', 'success');
+        else if (next.state === 'error') toast(next.error || '检查更新失败，请稍后重试。', 'error');
+      }
+    } catch (err) {
+      state.update.checking = false;
+      renderUpdate();
+      if (!silent) toast((err && err.message) || '检查更新失败，请稍后重试。', 'error');
+    }
+  }
+
+  async function installUpdateNow() {
+    var info = state.update.info || {};
+    if (!info.has_update || !info.can_install) return;
+    if (state.update.action) return;
+    state.update.action = 'install';
+    renderUpdate();
+    try {
+      var result = await api('/api/update/install', { method: 'POST', timeout: 60000 });
+      state.update.action = '';
+      state.update.info = result || {};
+      renderUpdate();
+      if (result && result.action === 'android') {
+        var bridge = window.ZhiyeAndroid;
+        if (bridge && typeof bridge.installUpdate === 'function') {
+          try {
+            bridge.installUpdate(String(result.install_path || ''));
+            toast('已打开系统安装界面，请按提示确认。', 'success');
+          } catch (e) {
+            toast('无法打开系统安装界面，请前往官方下载网站下载。', 'error');
+            openUpdateDownloadPage();
+          }
+        } else {
+          toast('无法打开系统安装界面，请前往官方下载网站下载。', 'error');
+          openUpdateDownloadPage();
+        }
+      }
+    } catch (err) {
+      state.update.action = '';
+      renderUpdate();
+      toast((err && err.message) || '安装更新失败，请稍后重试。', 'error');
+      await refreshUpdateStatus();
+    }
+  }
+
+  async function startUpdateFlow() {
+    var info = state.update.info || {};
+    if (!info.has_update) return;
+    if (!info.can_install) {
+      openUpdateDownloadPage();
+      return;
+    }
+    if (state.update.checking || state.update.action) return;
+    if (info.state === 'downloading' || info.state === 'installing') return;
+    if (info.state === 'ready') {
+      await installUpdateNow();
+      return;
+    }
+    state.update.action = 'download';
+    state.update.autoInstall = true;
+    renderUpdate();
+    try {
+      var result = await api('/api/update/download', { method: 'POST', timeout: 60000 });
+      state.update.info = result || {};
+      state.update.action = '';
+      renderUpdate();
+      if (state.update.info.state === 'ready') {
+        state.update.autoInstall = false;
+        await installUpdateNow();
+      } else if (state.update.info.state === 'downloading') {
+        startUpdatePolling();
+      } else {
+        state.update.autoInstall = false;
+        renderUpdate();
+      }
+    } catch (err) {
+      state.update.action = '';
+      state.update.autoInstall = false;
+      renderUpdate();
+      toast((err && err.message) || '无法开始下载更新。', 'error');
+      await refreshUpdateStatus();
+    }
+  }
+
+  function bindUpdateEvents() {
+    var checkBtn = byId('update-check-btn');
+    if (checkBtn) {
+      checkBtn.addEventListener('click', function () {
+        checkForUpdate(true, false);
+      });
+    }
+    var installBtn = byId('update-install-btn');
+    if (installBtn) {
+      installBtn.addEventListener('click', function () {
+        startUpdateFlow();
+      });
+    }
+    var bannerPrimary = byId('update-banner-primary');
+    if (bannerPrimary) {
+      bannerPrimary.addEventListener('click', function () {
+        startUpdateFlow();
+      });
+    }
+    var bannerClose = byId('update-banner-close');
+    if (bannerClose) bannerClose.addEventListener('click', dismissUpdateBanner);
+  }
+
   async function init() {
     try {
       var results = await Promise.all([
@@ -7084,6 +7465,7 @@
       bindDialogueEvents();
       bindNotesEvents();
       bindSyncEvents();
+      bindUpdateEvents();
       bindSettingsEvents();
       bindGlobalEvents();
       applyReaderFont();
@@ -7092,6 +7474,9 @@
       showView('library', { scroll: false });
       var boot = byId('boot-screen');
       if (boot) boot.classList.add('hide');
+      window.setTimeout(function () {
+        checkForUpdate(false, true);
+      }, 800);
     } catch (err) {
       console.error('知页启动失败', err);
       var bootInner = document.querySelector('.boot-inner');

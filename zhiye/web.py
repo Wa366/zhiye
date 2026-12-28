@@ -17,7 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import VERSION as PYDANTIC_VERSION, BaseModel, Field, conlist
 from starlette.concurrency import run_in_threadpool
 
-from . import ai, db, mindmap, parsers, quiz, search, sync
+from . import ai, db, mindmap, parsers, quiz, search, sync, update
 from .config import (
     ALLOWED_COLORS,
     APP_NAME,
@@ -956,6 +956,29 @@ def sync_host_refresh() -> dict:
 @app.post("/api/sync/connect")
 def sync_connect(body: SyncConnectRequest) -> dict:
     return sync.run_sync(body.url, body.code)
+
+
+# ---------------------------------------------------------------- update
+
+
+@app.get("/api/update/check")
+def update_check(force: bool = False) -> dict:
+    return update.check_update(force=force)
+
+
+@app.get("/api/update/status")
+def update_status() -> dict:
+    return update.status()
+
+
+@app.post("/api/update/download")
+def update_download() -> dict:
+    return update.start_download()
+
+
+@app.post("/api/update/install")
+def update_install() -> dict:
+    return update.install_update()
 
 
 # --------------------------------------------------------------- static app

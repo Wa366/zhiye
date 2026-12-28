@@ -6,6 +6,8 @@ import android.content.ClipData;
 import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
+import android.provider.Settings;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.util.Log;
@@ -50,6 +52,7 @@ public class MainActivity extends Activity {
     private static final String TOKEN_COOKIE = "zhiye_token";
     private static final int REQUEST_FILE = 1001;
     private static final int REQUEST_SAVE = 1002;
+    private static final int REQUEST_INSTALL_PERMISSION = 1003;
     private static final long HEALTH_TIMEOUT_MS = 15000L;
     private static final int MAX_FILE_NAME_LENGTH = 120;
     private static final String EXPORT_DEFAULT_NAME = "知页-批注.md";
@@ -72,6 +75,7 @@ public class MainActivity extends Activity {
     private boolean downloadInProgress = false;
     private String pendingDownloadUrl = "";
     private String pendingDownloadName = EXPORT_DEFAULT_NAME;
+    private String pendingInstallPath = "";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -411,6 +415,10 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQUEST_INSTALL_PERMISSION) {
+            handleInstallPermissionResult();
+            return;
+        }
         if (requestCode == REQUEST_FILE) {
             deliverFileResult(resultCode, data);
             return;
@@ -580,6 +588,87 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void setVolumePaging(boolean enabled) {
             volumePagingEnabled = enabled;
+        }
+
+        @JavascriptInterface
+        public void installUpdate(final String path) {
+            runOnUiThread(() -> beginInstallUpdate(path));
+        }
+
+        @JavascriptInterface
+        public void openExternalUrl(final String url) {
+            if (url == null) {
+                return;
+            }
+            Uri uri = Uri.parse(url);
+            String scheme = uri.getScheme();
+            if (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme)) {
+                return;
+            }
+            runOnUiThread(() -> openExternal(uri));
+        }
+    }
+
+    private void beginInstallUpdate(String rawPath) {
+        if (rawPath == null || rawPath.trim().isEmpty()) {
+            Toast.makeText(this, "更新包不存在，请重新下载。", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        File updatesDir = new File(new File(getFilesDir(), "data"), "updates");
+        File apk;
+        try {
+            apk = new File(rawPath).getCanonicalFile();
+            File canonicalDir = updatesDir.getCanonicalFile();
+            String name = apk.getName().toLowerCase(Locale.ROOT);
+            if (!apk.isFile() || !canonicalDir.equals(apk.getParentFile()) || !name.endsWith(".apk")) {
+                Toast.makeText(this, "更新包不存在，请重新下载。", Toast.LENGTH_SHORT).show();
+                return;
+            }
+        } catch (IOException error) {
+            Toast.makeText(this, "更新包不存在，请重新下载。", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                && !getPackageManager().canRequestPackageInstalls()) {
+            pendingInstallPath = apk.getAbsolutePath();
+            try {
+                Intent intent = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:" + getPackageName()));
+                startActivityForResult(intent, REQUEST_INSTALL_PERMISSION);
+            } catch (ActivityNotFoundException error) {
+                pendingInstallPath = "";
+                Toast.makeText(this, "无法打开系统安装权限设置。", Toast.LENGTH_SHORT).show();
+            }
+            return;
+        }
+        launchApkInstall(apk);
+    }
+
+    private void handleInstallPermissionResult() {
+        String path = pendingInstallPath;
+        pendingInstallPath = "";
+        if (path.isEmpty() || Build.VERSION.SDK_INT < Build.VERSION_CODES.O
+                || !getPackageManager().canRequestPackageInstalls()) {
+            Toast.makeText(this, "需要允许“安装未知应用”才能更新知页。", Toast.LENGTH_LONG).show();
+            return;
+        }
+        launchApkInstall(new File(path));
+    }
+
+    private void launchApkInstall(File apk) {
+        Uri uri = new Uri.Builder()
+                .scheme("content")
+                .authority(getPackageName() + ".updatefiles")
+                .appendPath(apk.getName())
+                .build();
+        Intent intent = new Intent(Intent.ACTION_VIEW);
+        intent.setDataAndType(uri, "application/vnd.android.package-archive");
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+        intent.setClipData(ClipData.newRawUri("知页更新", uri));
+        try {
+            startActivity(intent);
+        } catch (ActivityNotFoundException error) {
+            Toast.makeText(this, "无法打开系统安装界面。", Toast.LENGTH_SHORT).show();
         }
     }
 

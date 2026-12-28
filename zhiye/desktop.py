@@ -16,6 +16,7 @@ import uuid
 import webbrowser
 from pathlib import Path
 
+from . import update
 from .config import (
     APP_NAME,
     APP_SUBTITLE,
@@ -423,7 +424,7 @@ def _run_headless(runner: ServerRunner) -> int:
     except Exception:
         pass
     try:
-        while runner.running():
+        while runner.running() and not update.exit_requested():
             assert runner.thread is not None
             runner.thread.join(timeout=0.4)
     except KeyboardInterrupt:
@@ -723,6 +724,10 @@ class DesktopUI:
 
     def _watch_server(self) -> None:
         if self.closing or self.failed:
+            return
+        if update.exit_requested():
+            log("收到更新请求，正在关闭知页，由更新助手继续安装。")
+            self.request_close()
             return
         if self.runner.error is not None or not self.runner.running():
             self._on_failed("本地服务已意外停止。请关闭窗口后重新启动知页。")

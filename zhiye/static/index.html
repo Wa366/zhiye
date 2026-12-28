@@ -17,7 +17,7 @@
       } catch (e) {}
     })();
   </script>
-  <link rel="stylesheet" href="/static/styles.css?v=1.2.1">
+  <link rel="stylesheet" href="/static/styles.css?v=1.2.2">
 </head>
 <body>
   <svg xmlns="http://www.w3.org/2000/svg" class="icon-sprite" aria-hidden="true">
@@ -95,6 +95,19 @@
 
     <div class="app-main">
       <main id="views">
+        <div class="update-banner-wrap" id="update-banner" hidden>
+          <div class="update-banner" role="status" aria-live="polite">
+            <span class="update-banner-icon"><svg class="icon" aria-hidden="true"><use href="#i-refresh"></use></svg></span>
+            <div class="update-banner-copy">
+              <strong id="update-banner-title">发现新版本</strong>
+              <p id="update-banner-text"></p>
+            </div>
+            <div class="update-banner-actions">
+              <button class="btn primary small" id="update-banner-primary" type="button">立即更新</button>
+              <button class="btn ghost small" id="update-banner-close" type="button" aria-label="关闭更新提醒">稍后再说</button>
+            </div>
+          </div>
+        </div>
         <!-- 书架 -->
         <section id="view-library" class="view active" aria-label="书架">
           <div class="page-head">
@@ -659,6 +672,24 @@
                 <p class="about-value"><a href="https://wa366.github.io/zhiye-download/" target="_blank" rel="noopener noreferrer">https://wa366.github.io/zhiye-download/</a></p>
               </div>
             </div>
+            <div class="update-panel" id="update-panel">
+              <div class="update-head">
+                <div>
+                  <span class="about-label">版本更新</span>
+                  <p class="update-status" id="update-status" aria-live="polite">尚未检查更新。</p>
+                </div>
+                <button class="btn ghost small" id="update-check-btn" type="button">检查更新</button>
+              </div>
+              <div class="update-progress" id="update-progress" role="progressbar" aria-label="更新下载进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" hidden>
+                <div class="update-progress-fill" id="update-progress-fill"></div>
+              </div>
+              <p class="update-meta" id="update-meta" hidden></p>
+              <p class="update-hint" id="update-hint" hidden></p>
+              <div class="update-actions" id="update-actions" hidden>
+                <button class="btn primary small" id="update-install-btn" type="button" hidden>立即更新</button>
+                <a class="btn ghost small" id="update-release-link" href="https://github.com/Wa366/zhiye-download/releases/latest" target="_blank" rel="noopener noreferrer" hidden>查看发布说明</a>
+              </div>
+            </div>
             <p class="about-note">知页由任君言制作并维护。请通过上面的官方下载网站获取安装包。</p>
           </section>
         </section>
@@ -727,6 +758,6 @@
   </div>
 
   <noscript><div class="noscript-note">知页需要启用 JavaScript 才能运行。请在浏览器设置中允许 JavaScript 后刷新页面。</div></noscript>
-  <script src="/static/app.js?v=1.2.1"></script>
+  <script src="/static/app.js?v=1.2.2"></script>
 </body>
 </html>

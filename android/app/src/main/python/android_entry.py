@@ -37,6 +37,7 @@ def _configure_environment(data_dir: str, resource_dir: str) -> None:
     temp_path.mkdir(parents=True, exist_ok=True)
 
     os.environ["ZHIYE_DATA_DIR"] = str(data_path)
+    os.environ["ZHIYE_PLATFORM"] = "android"
     os.environ["ZHIYE_RESOURCE_DIR"] = str(resource_path)
     for name in ("TMP", "TEMP", "TMPDIR"):
         os.environ[name] = str(temp_path)
