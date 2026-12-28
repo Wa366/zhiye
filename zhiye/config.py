@@ -8,7 +8,7 @@ from pathlib import Path
 
 APP_NAME = "知页"
 APP_SUBTITLE = "把读过的，变成会的"
-APP_VERSION = "1.0.0"
+APP_VERSION = "1.1.0"
 
 _PACKAGE_DIR = Path(__file__).resolve().parent
 BASE_DIR = _PACKAGE_DIR.parent

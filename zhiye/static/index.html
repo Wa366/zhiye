@@ -17,7 +17,7 @@
       } catch (e) {}
     })();
   </script>
-  <link rel="stylesheet" href="/static/styles.css?v=1.0.3">
+  <link rel="stylesheet" href="/static/styles.css?v=1.1.0">
 </head>
 <body>
   <svg xmlns="http://www.w3.org/2000/svg" class="icon-sprite" aria-hidden="true">
@@ -50,6 +50,7 @@
     <symbol id="i-moon" viewBox="0 0 24 24"><path d="M21 12.8A8.5 8.5 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></symbol>
     <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
     <symbol id="i-pages" viewBox="0 0 24 24"><rect x="3" y="5" width="14" height="16" rx="2"/><path d="M7 5V3h12a2 2 0 0 1 2 2v14h-2M3 10h14M3 15h14"/></symbol>
+    <symbol id="i-mindmap" viewBox="0 0 24 24"><rect x="2" y="9" width="6" height="6" rx="1.5"/><rect x="16" y="3" width="6" height="6" rx="1.5"/><rect x="16" y="15" width="6" height="6" rx="1.5"/><path d="M8 12h4a2 2 0 0 0 2-2V6h2M12 12a2 2 0 0 1 2 2v4h2"/></symbol>
   </svg>
 
   <div class="app-shell">
@@ -187,6 +188,7 @@
                   <button class="tool-btn toc-toggle" id="reader-toc-toggle" type="button"><svg class="icon" aria-hidden="true"><use href="#i-questions"></use></svg>目录</button>
                   <button class="tool-btn" id="reader-translate" type="button"><svg class="icon" aria-hidden="true"><use href="#i-translate"></use></svg>翻译</button>
                   <button class="tool-btn" id="reader-questions" type="button"><svg class="icon" aria-hidden="true"><use href="#i-questions"></use></svg>本篇题目</button>
+                  <button class="tool-btn" id="reader-mindmap" type="button"><svg class="icon" aria-hidden="true"><use href="#i-mindmap"></use></svg>导图</button>
                   <button class="tool-btn" id="reader-annotations-toggle" type="button"><svg class="icon" aria-hidden="true"><use href="#i-note"></use></svg>批注<span class="tool-count" id="reader-ann-count">0</span></button>
                   <button class="tool-btn" id="reader-ink-toggle" type="button" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-pen"></use></svg>签批</button>
                   <button class="tool-btn" id="reader-layout-toggle" type="button" aria-pressed="true" title="切换到上下滚动"><svg class="icon" aria-hidden="true"><use href="#i-pages"></use></svg><span id="reader-layout-label">翻页</span></button>
@@ -211,6 +213,76 @@
             </div>
             <div class="annotation-list" id="annotation-list"></div>
           </aside>
+        </section>
+
+        <!-- 知识导图 -->
+        <section id="view-mindmap" class="view" aria-label="知识导图">
+          <header class="mindmap-head">
+            <div class="mindmap-head-main">
+              <button class="link-btn mindmap-back" id="mindmap-back" type="button"><svg class="icon" aria-hidden="true"><use href="#i-arrow-left"></use></svg>返回<span id="mindmap-back-label">书架</span></button>
+              <div class="mindmap-heading">
+                <div class="mindmap-kicker"><span class="eyebrow">MIND MAP</span><span class="mindmap-save-state" id="mindmap-save-state" hidden>已保存</span></div>
+                <h1 id="mindmap-title">知识导图</h1>
+                <p class="mindmap-sub" id="mindmap-sub">把这篇资料整理成一张可以随手改的结构图。</p>
+              </div>
+            </div>
+            <div class="mindmap-actions">
+              <button class="btn ghost" id="mindmap-arrange" type="button" disabled><svg class="icon" aria-hidden="true"><use href="#i-pages"></use></svg>自动整理</button>
+              <button class="btn primary" id="mindmap-ai" type="button"><svg class="icon" aria-hidden="true"><use href="#i-sparkles"></use></svg><span id="mindmap-ai-label">AI 生成导图</span></button>
+            </div>
+          </header>
+
+          <div class="mindmap-body">
+            <div class="mindmap-stage-wrap" id="mindmap-stage-wrap">
+              <div class="mindmap-empty" id="mindmap-empty" hidden>
+                <span class="empty-icon"><svg class="icon" aria-hidden="true"><use href="#i-mindmap"></use></svg></span>
+                <h3>为这篇资料画一张导图</h3>
+                <p>让 AI 根据本篇内容一键整理，或者从空白开始，自己拖、自己加、自己改。</p>
+                <div class="empty-actions">
+                  <button class="btn primary" id="mindmap-empty-ai" type="button"><svg class="icon" aria-hidden="true"><use href="#i-sparkles"></use></svg>AI 一键生成</button>
+                  <button class="btn ghost" id="mindmap-empty-blank" type="button">从空白开始</button>
+                </div>
+                <p class="mindmap-empty-hint">导图只属于当前这篇资料，修改会自动保存。</p>
+              </div>
+              <div class="mindmap-stage" id="mindmap-stage" role="application" aria-label="导图画布，拖动节点调整位置，拖动空白处平移" hidden>
+                <div class="mindmap-viewport" id="mindmap-viewport">
+                  <svg class="mindmap-edges" id="mindmap-edges" aria-hidden="true"></svg>
+                  <div class="mindmap-nodes" id="mindmap-nodes"></div>
+                </div>
+              </div>
+              <div class="mindmap-loading" id="mindmap-loading" hidden>
+                <span class="spinner"></span>
+                <strong id="mindmap-loading-text">正在加载导图…</strong>
+                <small>生成较长资料的导图可能需要一点时间。</small>
+              </div>
+              <div class="mindmap-controls" id="mindmap-controls" hidden>
+                <button type="button" class="mindmap-zoom-btn" id="mindmap-zoom-out" aria-label="缩小导图">−</button>
+                <span class="mindmap-zoom-label" id="mindmap-zoom-label">100%</span>
+                <button type="button" class="mindmap-zoom-btn" id="mindmap-zoom-in" aria-label="放大导图">+</button>
+                <button type="button" class="mindmap-fit-btn" id="mindmap-fit" title="让整张导图适应画布">适应</button>
+              </div>
+            </div>
+
+            <div class="mindmap-selection" id="mindmap-selection" hidden>
+              <div class="mindmap-selection-info">
+                <span>已选节点</span>
+                <strong id="mindmap-selected-text"></strong>
+              </div>
+              <div class="mindmap-selection-actions">
+                <button class="btn small" id="mindmap-edit-selected" type="button">编辑</button>
+                <button class="btn small" id="mindmap-add-child" type="button">+ 子节点</button>
+                <div class="mindmap-colors" role="group" aria-label="节点颜色">
+                  <button type="button" class="mindmap-color-btn" data-mm-color="green" title="绿色" aria-label="改为绿色"></button>
+                  <button type="button" class="mindmap-color-btn" data-mm-color="blue" title="蓝色" aria-label="改为蓝色"></button>
+                  <button type="button" class="mindmap-color-btn" data-mm-color="amber" title="琥珀色" aria-label="改为琥珀色"></button>
+                  <button type="button" class="mindmap-color-btn" data-mm-color="red" title="红色" aria-label="改为红色"></button>
+                  <button type="button" class="mindmap-color-btn" data-mm-color="purple" title="紫色" aria-label="改为紫色"></button>
+                  <button type="button" class="mindmap-color-btn" data-mm-color="teal" title="青色" aria-label="改为青色"></button>
+                </div>
+                <button class="btn small danger-ghost" id="mindmap-delete-selected" type="button">删除</button>
+              </div>
+            </div>
+          </div>
         </section>
 
         <!-- 题库 -->
@@ -297,7 +369,7 @@
             <div>
               <p class="eyebrow">CONNECT YOUR AI</p>
               <h1>AI 设置</h1>
-              <p class="lead">接入你自己的 API Key，解锁翻译、智能出题和情景对话。</p>
+              <p class="lead">接入你自己的 API Key，解锁翻译、智能出题、情景对话和知识导图。</p>
             </div>
           </div>
           <div class="settings-grid">
@@ -443,6 +515,6 @@
   </div>
 
   <noscript><div class="noscript-note">知页需要启用 JavaScript 才能运行。请在浏览器设置中允许 JavaScript 后刷新页面。</div></noscript>
-  <script src="/static/app.js?v=1.0.3"></script>
+  <script src="/static/app.js?v=1.1.0"></script>
 </body>
 </html>

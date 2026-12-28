@@ -31,7 +31,7 @@ def test_health_meta_and_empty_library(api):
     assert api.get("/api/health").json() == {
         "ok": True,
         "app": "知页",
-        "version": "1.0.0",
+        "version": "1.1.0",
     }
 
     meta = api.get("/api/meta").json()
@@ -291,6 +291,101 @@ def test_document_ink_roundtrip_validation_and_cascade(api):
 
     assert api.delete("/api/documents/" + doc_id).json() == {"ok": True}
     assert api.get(url).status_code == 404
+
+
+def test_document_mindmap_crud_generation_and_cascade(api, monkeypatch):
+    doc = upload_text(api)
+    doc_id = doc["id"]
+    url = "/api/documents/" + doc_id + "/mindmap"
+
+    assert api.get(url).json() == {"mindmap": None}
+
+    nodes = [
+        {"id": "root", "parent_id": None, "text": "细胞呼吸", "color": "green", "x": 10, "y": 20},
+        {"id": "a", "parent_id": "root", "text": "有氧呼吸", "color": "blue", "x": 200, "y": 80},
+        {"id": "b", "parent_id": "root", "text": "无氧呼吸", "color": "amber", "x": 200, "y": 200},
+    ]
+    saved = api.put(url, json={"title": "", "nodes": nodes, "source": "manual"})
+    assert saved.status_code == 200, saved.text
+    mindmap = saved.json()["mindmap"]
+    assert mindmap["title"] == doc["title"]
+    assert mindmap["source"] == "manual"
+    assert mindmap["nodes"] == nodes
+    created_at = mindmap["created_at"]
+    assert created_at and mindmap["updated_at"]
+
+    update_nodes = nodes[:2]
+    updated = api.put(url, json={"title": "呼吸作用", "nodes": update_nodes, "source": "ai"})
+    assert updated.status_code == 200, updated.text
+    updated_map = updated.json()["mindmap"]
+    assert updated_map["title"] == "呼吸作用"
+    assert updated_map["source"] == "ai"
+    assert updated_map["nodes"] == update_nodes
+    assert updated_map["created_at"] == created_at
+    assert api.get(url).json()["mindmap"] == updated_map
+
+    long_text = api.put(
+        url,
+        json={"title": "x", "nodes": [dict(nodes[0], text="长" * 121)], "source": "manual"},
+    )
+    assert long_text.status_code == 400
+    assert "不能超过 120 字" in long_text.json()["detail"]
+
+    bad_source = api.put(url, json={"title": "x", "nodes": nodes, "source": "other"})
+    assert bad_source.status_code == 400
+    assert "来源无效" in bad_source.json()["detail"]
+
+    bad_tree = api.put(
+        url,
+        json={
+            "title": "x",
+            "nodes": [
+                nodes[0],
+                {"id": "x", "parent_id": "y", "text": "X", "color": "blue", "x": 0, "y": 0},
+                {"id": "y", "parent_id": "x", "text": "Y", "color": "blue", "x": 0, "y": 0},
+            ],
+            "source": "manual",
+        },
+    )
+    assert bad_tree.status_code == 400
+    assert "断开的节点" in bad_tree.json()["detail"]
+
+    not_configured = api.post(url + "/generate")
+    assert not_configured.status_code == 400
+    assert "生成知识导图需要 AI" in not_configured.json()["detail"]
+
+    configure_ai(api)
+    generated_payload = {
+        "title": "AI 导图",
+        "root": {
+            "text": "呼吸作用",
+            "children": [
+                {"text": "有氧", "children": []},
+                {"text": "无氧", "children": []},
+            ],
+        },
+    }
+    monkeypatch.setattr(ai, "ask_json", lambda *args, **kwargs: generated_payload)
+    generated = api.post(url + "/generate")
+    assert generated.status_code == 200, generated.text
+    generated_map = generated.json()["mindmap"]
+    assert generated_map["title"] == "AI 导图"
+    assert generated_map["source"] == "ai"
+    assert [item["text"] for item in generated_map["nodes"]] == ["呼吸作用", "有氧", "无氧"]
+    assert [item["color"] for item in generated_map["nodes"]] == ["green", "blue", "amber"]
+    # Generation only previews; the old saved map stays until the frontend arranges and PUTs it.
+    assert api.get(url).json()["mindmap"] == updated_map
+
+    monkeypatch.setattr(ai, "ask_json", lambda *args, **kwargs: {"title": "bad"})
+    bad_ai = api.post(url + "/generate")
+    assert bad_ai.status_code == 502
+    assert bad_ai.json()["error"] == "ai"
+
+    assert api.delete("/api/documents/" + doc_id).json() == {"ok": True}
+    assert api.get(url).status_code == 404
+    from zhiye import db
+
+    assert db.get_mindmap(doc_id) is None
 
 
 def test_folders_crud_move_upload_and_delete(api):

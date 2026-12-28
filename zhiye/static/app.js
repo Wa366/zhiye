@@ -45,6 +45,26 @@
       saveAgain: false,
       savePromise: null,
       saveTimer: null
+    },
+    mindmap: {
+      docId: null,
+      title: '',
+      nodes: [],
+      source: 'manual',
+      backView: 'library',
+      selectedId: null,
+      zoom: 1,
+      panX: 0,
+      panY: 0,
+      dirty: false,
+      saving: false,
+      saveAgain: false,
+      savePromise: null,
+      saveTimer: null,
+      saveError: false,
+      loading: false,
+      generating: false,
+      needsFit: true
     }
   };
 
@@ -66,6 +86,26 @@
   var pageTouchStart = null;
   var readerSwipeSuppressUntil = 0;
   var nativePagingSyncLast = null;
+  var MINDMAP_ROOT_WIDTH = 212;
+  var MINDMAP_NODE_WIDTH = 184;
+  var MINDMAP_H_GAP = 68;
+  var MINDMAP_V_GAP = 16;
+  var MINDMAP_MIN_ZOOM = 0.25;
+  var MINDMAP_MAX_ZOOM = 2;
+  var MINDMAP_FIT_MAX_ZOOM = 1.1;
+  var MINDMAP_SAVE_DELAY = 800;
+  var MINDMAP_COLORS = ['green', 'blue', 'amber', 'red', 'purple', 'teal'];
+  var MINDMAP_MAX_NODES = 80;
+  var mindmapReturnScrollY = 0;
+  var mindmapNodeEls = {};
+  var mindmapNodeHeights = {};
+  var mindmapEdgeEls = [];
+  var mindmapPointers = {};
+  var mindmapPinch = null;
+  var mindmapDrag = null;
+  var mindmapPan = null;
+  var mindmapNodeSeq = 0;
+  var mindmapGenerateSeq = 0;
 
   function byId(id) {
     return document.getElementById(id);
@@ -442,7 +482,7 @@
     var text = byId('ai-status-text');
     if (text) text.textContent = ready ? 'AI 已连接' : 'AI 未配置';
     var sub = byId('ai-status-sub');
-    if (sub) sub.textContent = ready ? '翻译 · 出题 · 情景对话' : '点击填写 API Key';
+    if (sub) sub.textContent = ready ? '翻译 · 出题 · 对话 · 导图' : '点击填写 API Key';
     var navDot = byId('nav-ai-dot');
     if (navDot) navDot.hidden = ready;
     var card = byId('sidebar-ai-card');
@@ -804,15 +844,22 @@
 
   function showView(view, options) {
     options = options || {};
-    var allowed = ['library', 'reader', 'questions', 'dialogues', 'settings'];
+    var allowed = ['library', 'reader', 'questions', 'dialogues', 'settings', 'mindmap'];
     if (allowed.indexOf(view) === -1) view = 'library';
     if (view === 'reader' && !state.currentDoc) view = 'library';
+    if (view === 'mindmap' && !state.mindmap.docId) view = 'library';
     if (state.view === 'reader' && view !== 'reader') {
       flushProgress();
       closeAnnotationPanel();
       setInkMode(false);
       flushInkSave().catch(function () {});
       hideSelectionToolbar(true);
+    }
+    if (state.view === 'mindmap' && view !== 'mindmap') {
+      cancelMindmapInteraction();
+      state.mindmap.generating = false;
+      mindmapGenerateSeq++;
+      flushMindmapSave().catch(function () {});
     }
     if (view === 'library' && state.view === 'library' && options.force) {
       renderLibrary();
@@ -825,7 +872,7 @@
     document.querySelectorAll('.view').forEach(function (el) {
       el.classList.toggle('active', el.id === 'view-' + view);
     });
-    var navFor = view === 'reader' ? 'library' : view;
+    var navFor = (view === 'reader' || view === 'mindmap') ? 'library' : view;
     document.querySelectorAll('.nav-item').forEach(function (el) {
       el.classList.toggle('active', el.getAttribute('data-view') === navFor);
     });
@@ -833,6 +880,7 @@
     else if (view === 'questions') enterQuestions();
     else if (view === 'dialogues') enterDialogues();
     else if (view === 'settings') renderSettingsForm();
+    else if (view === 'mindmap') renderMindmap();
     if (view !== 'reader' && options.scroll !== false) {
       window.scrollTo(0, 0);
     }
@@ -954,6 +1002,7 @@
           '<div class="doc-top">' +
             '<span class="doc-ext">' + esc(label) + '</span>' +
             '<div class="doc-actions">' +
+              '<button type="button" class="icon-btn doc-mindmap" data-doc-mindmap="' + esc(doc.id) + '" title="知识导图" aria-label="知识导图">' + icon('mindmap') + '</button>' +
               '<button type="button" class="icon-btn doc-move" data-doc-move="' + esc(doc.id) + '" title="移动到文件夹" aria-label="移动到文件夹">' + icon('folder') + '</button>' +
               '<button type="button" class="icon-btn danger doc-delete" data-doc-delete="' + esc(doc.id) + '" title="删除资料" aria-label="删除资料">' + icon('trash') + '</button>' +
             '</div>' +
@@ -1157,6 +1206,12 @@
         if (folderManage) {
           e.stopPropagation();
           openFolderManager();
+          return;
+        }
+        var mindmapBtn = e.target.closest('[data-doc-mindmap]');
+        if (mindmapBtn) {
+          e.stopPropagation();
+          openMindmap(mindmapBtn.getAttribute('data-doc-mindmap'), { backView: 'library' });
           return;
         }
         var move = e.target.closest('[data-doc-move]');
@@ -1911,6 +1966,11 @@
       if (!state.currentDoc) return;
       state.questionFilter = { doc_id: state.currentDoc.id, type: '', search: '' };
       showView('questions');
+    });
+    var mindmapBtn = byId('reader-mindmap');
+    if (mindmapBtn) mindmapBtn.addEventListener('click', function () {
+      if (!state.currentDoc) return;
+      openMindmap(state.currentDoc.id, { backView: 'reader' });
     });
     var annBtn = byId('reader-annotations-toggle');
     if (annBtn) annBtn.addEventListener('click', toggleAnnotationPanel);
@@ -5009,6 +5069,1193 @@
     }
   }
 
+  function mindmapClamp(value, min, max) {
+    return Math.max(min, Math.min(max, value));
+  }
+
+  function mindmapNodeById(id) {
+    var nodes = state.mindmap.nodes || [];
+    for (var i = 0; i < nodes.length; i++) {
+      if (String(nodes[i].id) === String(id)) return nodes[i];
+    }
+    return null;
+  }
+
+  function mindmapIsRoot(node) {
+    return !node || node.parent_id === null || node.parent_id === undefined || node.parent_id === '';
+  }
+
+  function mindmapNodeWidth(node) {
+    return mindmapIsRoot(node) ? MINDMAP_ROOT_WIDTH : MINDMAP_NODE_WIDTH;
+  }
+
+  function mindmapNodeHeight(node) {
+    var h = node ? mindmapNodeHeights[node.id] : 0;
+    return h > 0 ? h : mindmapEstimateHeight(node);
+  }
+
+  function mindmapEstimateHeight(node) {
+    if (!node) return 44;
+    var chars = cpLen(node.text);
+    var perLine = mindmapIsRoot(node) ? 12 : 10;
+    var lines = Math.max(1, Math.ceil(chars / perLine));
+    return lines * 22 + 28;
+  }
+
+  function mindmapTree() {
+    var nodes = state.mindmap.nodes || [];
+    var map = Object.create(null);
+    var children = Object.create(null);
+    var root = null;
+    nodes.forEach(function (node) {
+      map[node.id] = node;
+      children[node.id] = [];
+    });
+    nodes.forEach(function (node) {
+      if (mindmapIsRoot(node)) {
+        if (!root) root = node;
+      } else if (children[node.parent_id]) {
+        children[node.parent_id].push(node);
+      }
+    });
+    return { map: map, children: children, root: root };
+  }
+
+  function mindmapDescendantIds(id) {
+    var tree = mindmapTree();
+    var out = [];
+    var queue = [id];
+    var guard = 0;
+    while (queue.length && guard < 500) {
+      guard++;
+      var current = queue.shift();
+      out.push(current);
+      var kids = tree.children[current] || [];
+      for (var i = 0; i < kids.length; i++) queue.push(kids[i].id);
+    }
+    return out;
+  }
+
+  function mindmapNormalizeLocalNodes(nodes) {
+    if (!Array.isArray(nodes)) return [];
+    return nodes.map(function (node) {
+      node = node || {};
+      var x = Number(node.x);
+      var y = Number(node.y);
+      return {
+        id: String(node.id),
+        text: String(node.text === null || node.text === undefined ? '' : node.text),
+        parent_id: node.parent_id === null || node.parent_id === undefined || node.parent_id === '' ? null : String(node.parent_id),
+        color: MINDMAP_COLORS.indexOf(node.color) === -1 ? 'green' : node.color,
+        x: isFinite(x) ? x : 0,
+        y: isFinite(y) ? y : 0
+      };
+    });
+  }
+
+  function mindmapNodeMeta(docId) {
+    var list = state.documents || [];
+    var target = String(docId);
+    for (var i = 0; i < list.length; i++) {
+      if (String(list[i].id) === target) return list[i];
+    }
+    if (state.currentDoc && String(state.currentDoc.id) === target) return state.currentDoc;
+    return null;
+  }
+
+  function applyMindmapTransform() {
+    var mm = state.mindmap;
+    var viewport = byId('mindmap-viewport');
+    if (viewport) {
+      viewport.style.transform = 'translate(' + mm.panX + 'px, ' + mm.panY + 'px) scale(' + mm.zoom + ')';
+    }
+    var label = byId('mindmap-zoom-label');
+    if (label) label.textContent = Math.round(mm.zoom * 100) + '%';
+  }
+
+  function setMindmapZoom(nextZoom, clientX, clientY) {
+    var mm = state.mindmap;
+    var stage = byId('mindmap-stage');
+    if (!stage) return;
+    var rect = stage.getBoundingClientRect();
+    var anchorX = typeof clientX === 'number' ? clientX - rect.left : rect.width / 2;
+    var anchorY = typeof clientY === 'number' ? clientY - rect.top : rect.height / 2;
+    var oldZoom = mm.zoom || 1;
+    var newZoom = mindmapClamp(nextZoom, MINDMAP_MIN_ZOOM, MINDMAP_MAX_ZOOM);
+    if (Math.abs(newZoom - oldZoom) < 0.0001) return;
+    var worldX = (anchorX - mm.panX) / oldZoom;
+    var worldY = (anchorY - mm.panY) / oldZoom;
+    mm.zoom = newZoom;
+    mm.panX = anchorX - worldX * newZoom;
+    mm.panY = anchorY - worldY * newZoom;
+    applyMindmapTransform();
+  }
+
+  function fitMindmapView() {
+    var mm = state.mindmap;
+    var stage = byId('mindmap-stage');
+    if (!stage || !mm.nodes.length) {
+      mm.needsFit = false;
+      applyMindmapTransform();
+      return;
+    }
+    var rect = stage.getBoundingClientRect();
+    var width = rect.width;
+    var height = rect.height;
+    if (width < 20 || height < 20) return;
+    var minX = Infinity;
+    var minY = Infinity;
+    var maxX = -Infinity;
+    var maxY = -Infinity;
+    mm.nodes.forEach(function (node) {
+      var w = mindmapNodeWidth(node);
+      var h = mindmapNodeHeight(node);
+      minX = Math.min(minX, node.x);
+      minY = Math.min(minY, node.y);
+      maxX = Math.max(maxX, node.x + w);
+      maxY = Math.max(maxY, node.y + h);
+    });
+    var boundsW = Math.max(1, maxX - minX);
+    var boundsH = Math.max(1, maxY - minY);
+    var padding = window.innerWidth <= 900 ? 28 : 56;
+    var availableW = Math.max(40, width - padding * 2);
+    var availableH = Math.max(40, height - padding * 2);
+    var scale = Math.min(availableW / boundsW, availableH / boundsH, MINDMAP_FIT_MAX_ZOOM);
+    scale = mindmapClamp(scale, MINDMAP_MIN_ZOOM, MINDMAP_MAX_ZOOM);
+    mm.zoom = scale;
+    mm.panX = (width - boundsW * scale) / 2 - minX * scale;
+    mm.panY = (height - boundsH * scale) / 2 - minY * scale;
+    mm.needsFit = false;
+    applyMindmapTransform();
+  }
+
+  function updateMindmapSaveState() {
+    var mm = state.mindmap;
+    var el = byId('mindmap-save-state');
+    if (!el) return;
+    var text = '';
+    var work = mm.nodes.length > 0 || mm.dirty || mm.saving || mm.saveError;
+    if (mm.docId && (work || mm.loading || mm.generating)) {
+      if (mm.loading) text = '加载中…';
+      else if (mm.generating) text = 'AI 生成中…';
+      else if (mm.saving) text = '保存中…';
+      else if (mm.saveError) text = '保存失败';
+      else if (mm.dirty) text = '有未保存修改';
+      else text = '已保存';
+    }
+    el.textContent = text;
+    el.hidden = !text;
+    el.classList.toggle('is-error', !!(mm.saveError && !mm.saving && !mm.dirty));
+    el.classList.toggle('is-saving', !!(mm.saving || mm.dirty || mm.loading || mm.generating));
+  }
+
+  function updateMindmapSelectionUi() {
+    var mm = state.mindmap;
+    var node = mm.selectedId ? mindmapNodeById(mm.selectedId) : null;
+    if (!node) mm.selectedId = null;
+    Object.keys(mindmapNodeEls).forEach(function (id) {
+      var el = mindmapNodeEls[id];
+      if (el) el.classList.toggle('selected', !!(node && String(node.id) === String(id)));
+    });
+    var bar = byId('mindmap-selection');
+    if (!bar) return;
+    var busy = mm.loading || mm.generating;
+    bar.hidden = !node || busy;
+    if (!node) return;
+    var text = byId('mindmap-selected-text');
+    if (text) text.textContent = node.text;
+    var del = byId('mindmap-delete-selected');
+    if (del) del.hidden = mindmapIsRoot(node);
+    document.querySelectorAll('#mindmap-selection [data-mm-color]').forEach(function (btn) {
+      btn.classList.toggle('active', btn.getAttribute('data-mm-color') === node.color);
+    });
+  }
+
+  function renderMindmapChrome() {
+    var mm = state.mindmap;
+    var hasNodes = mm.nodes.length > 0;
+    var busy = mm.loading || mm.generating;
+    var title = byId('mindmap-title');
+    if (title) title.textContent = mm.title || '知识导图';
+    var backLabel = byId('mindmap-back-label');
+    if (backLabel) backLabel.textContent = mm.backView === 'reader' ? '阅读' : '书架';
+    var sub = byId('mindmap-sub');
+    if (sub) {
+      if (mm.loading) sub.textContent = '正在读取这篇资料的导图…';
+      else if (mm.generating) sub.textContent = 'AI 正在阅读并整理这篇资料…';
+      else if (!hasNodes) sub.textContent = '让 AI 根据本篇资料一键整理，或从空白开始自己画。';
+      else sub.textContent = mm.nodes.length + ' 个节点 · 拖动节点或双指缩放，双击节点可改文字。';
+    }
+    var empty = byId('mindmap-empty');
+    if (empty) empty.hidden = !(!hasNodes && !busy);
+    var stage = byId('mindmap-stage');
+    if (stage) stage.hidden = !hasNodes;
+    var loading = byId('mindmap-loading');
+    if (loading) loading.hidden = !busy;
+    var loadingText = byId('mindmap-loading-text');
+    if (loadingText) loadingText.textContent = mm.generating ? 'AI 正在阅读这篇资料并整理导图…' : '正在加载导图…';
+    var controls = byId('mindmap-controls');
+    if (controls) controls.hidden = !(hasNodes && !busy);
+    var ai = byId('mindmap-ai');
+    if (ai) ai.disabled = busy;
+    var aiLabel = byId('mindmap-ai-label');
+    if (aiLabel) aiLabel.textContent = mm.generating ? '生成中…' : (hasNodes ? 'AI 重新生成' : 'AI 生成导图');
+    var emptyAi = byId('mindmap-empty-ai');
+    if (emptyAi) emptyAi.disabled = busy;
+    var blank = byId('mindmap-empty-blank');
+    if (blank) blank.disabled = busy;
+    var arrange = byId('mindmap-arrange');
+    if (arrange) arrange.disabled = !hasNodes || busy;
+    updateMindmapSaveState();
+    updateMindmapSelectionUi();
+  }
+
+  function mindmapEdgeD(parent, child) {
+    var parentWidth = mindmapNodeWidth(parent);
+    var childWidth = mindmapNodeWidth(child);
+    var parentHeight = mindmapNodeHeight(parent);
+    var childHeight = mindmapNodeHeight(child);
+    var parentMid = parent.x + parentWidth / 2;
+    var childMid = child.x + childWidth / 2;
+    var dir = childMid >= parentMid ? 1 : -1;
+    var startX = dir > 0 ? parent.x + parentWidth : parent.x;
+    var endX = dir > 0 ? child.x : child.x + childWidth;
+    var startY = parent.y + parentHeight / 2;
+    var endY = child.y + childHeight / 2;
+    var dx = Math.max(36, Math.abs(endX - startX) * 0.55);
+    var values = [startX, startY, startX + dir * dx, startY, endX - dir * dx, endY, endX, endY];
+    values = values.map(function (v) { return Math.round(v * 100) / 100; });
+    return 'M ' + values[0] + ' ' + values[1] + ' C ' + values[2] + ' ' + values[3] + ', ' + values[4] + ' ' + values[5] + ', ' + values[6] + ' ' + values[7];
+  }
+
+  function drawMindmapEdges() {
+    var svg = byId('mindmap-edges');
+    mindmapEdgeEls = [];
+    if (!svg) return;
+    var nodes = state.mindmap.nodes || [];
+    var map = Object.create(null);
+    nodes.forEach(function (node) { map[node.id] = node; });
+    var parts = [];
+    nodes.forEach(function (node) {
+      if (mindmapIsRoot(node)) return;
+      var parent = map[node.parent_id];
+      if (!parent) return;
+      parts.push('<path class="mindmap-edge mindmap-edge-' + esc(node.color) + '" d="' + mindmapEdgeD(parent, node) + '"></path>');
+    });
+    svg.innerHTML = parts.join('');
+    mindmapEdgeEls = Array.prototype.slice.call(svg.querySelectorAll('path'));
+  }
+
+  function updateMindmapEdges() {
+    if (!mindmapEdgeEls.length) return;
+    var nodes = state.mindmap.nodes || [];
+    var map = Object.create(null);
+    nodes.forEach(function (node) { map[node.id] = node; });
+    var index = 0;
+    nodes.forEach(function (node) {
+      if (mindmapIsRoot(node)) return;
+      var parent = map[node.parent_id];
+      if (!parent) return;
+      var path = mindmapEdgeEls[index];
+      if (path) path.setAttribute('d', mindmapEdgeD(parent, node));
+      index++;
+    });
+  }
+
+  function renderMindmapNodes() {
+    var mm = state.mindmap;
+    var nodesEl = byId('mindmap-nodes');
+    var svg = byId('mindmap-edges');
+    mindmapNodeEls = Object.create(null);
+    mindmapNodeHeights = Object.create(null);
+    mindmapEdgeEls = [];
+    if (!nodesEl) return;
+    if (!mm.nodes.length) {
+      nodesEl.innerHTML = '';
+      if (svg) svg.innerHTML = '';
+      updateMindmapSelectionUi();
+      return;
+    }
+    nodesEl.innerHTML = mm.nodes.map(function (node) {
+      var root = mindmapIsRoot(node);
+      var classes = 'mindmap-node mindmap-node-' + esc(node.color) + (root ? ' mindmap-node-root' : ' mindmap-node-branch') + (String(mm.selectedId) === String(node.id) ? ' selected' : '');
+      return '<div class="' + classes + '" data-node-id="' + esc(node.id) + '" tabindex="0" role="button" aria-label="' + esc(node.text) + '" title="双击编辑，拖动调整位置" style="left: ' + node.x + 'px; top: ' + node.y + 'px;"><span class="mindmap-node-text">' + esc(node.text) + '</span></div>';
+    }).join('');
+    nodesEl.querySelectorAll('.mindmap-node').forEach(function (el) {
+      var id = el.getAttribute('data-node-id');
+      mindmapNodeEls[id] = el;
+    });
+    mm.nodes.forEach(function (node) {
+      var el = mindmapNodeEls[node.id];
+      mindmapNodeHeights[node.id] = el && el.offsetHeight ? el.offsetHeight : mindmapEstimateHeight(node);
+    });
+    drawMindmapEdges();
+    updateMindmapSelectionUi();
+  }
+
+  function updateMindmapNodePositions() {
+    var nodes = state.mindmap.nodes || [];
+    for (var i = 0; i < nodes.length; i++) {
+      var node = nodes[i];
+      var el = mindmapNodeEls[node.id];
+      if (!el) continue;
+      el.style.left = node.x + 'px';
+      el.style.top = node.y + 'px';
+    }
+  }
+
+  function renderMindmap() {
+    var mm = state.mindmap;
+    renderMindmapChrome();
+    renderMindmapNodes();
+    if (mm.nodes.length && mm.needsFit) fitMindmapView();
+    else applyMindmapTransform();
+    updateMindmapSaveState();
+  }
+
+  function mindmapSubtreeHeights(tree) {
+    var heights = Object.create(null);
+    function visit(id) {
+      if (heights[id] !== undefined) return heights[id];
+      var node = tree.map[id];
+      if (!node) return 0;
+      var own = mindmapNodeHeight(node);
+      var kids = tree.children[id] || [];
+      if (!kids.length) {
+        heights[id] = own;
+        return own;
+      }
+      var total = 0;
+      for (var i = 0; i < kids.length; i++) {
+        total += visit(kids[i].id);
+        if (i > 0) total += MINDMAP_V_GAP;
+      }
+      heights[id] = Math.max(own, total);
+      return heights[id];
+    }
+    Object.keys(tree.map).forEach(function (id) { visit(id); });
+    return heights;
+  }
+
+  function mindmapApplyAutoLayout() {
+    var mm = state.mindmap;
+    if (!mm.nodes.length) return;
+    var tree = mindmapTree();
+    if (!tree.root) return;
+    var heights = mindmapSubtreeHeights(tree);
+    function placeBranch(id, x, top, dir) {
+      var node = tree.map[id];
+      if (!node) return;
+      var own = mindmapNodeHeight(node);
+      var subHeight = heights[id] || own;
+      node.x = Math.round(x);
+      node.y = Math.round(top + (subHeight - own) / 2);
+      var kids = tree.children[id] || [];
+      if (!kids.length) return;
+      var childTotal = 0;
+      for (var i = 0; i < kids.length; i++) {
+        childTotal += heights[kids[i].id] || mindmapNodeHeight(kids[i]);
+        if (i > 0) childTotal += MINDMAP_V_GAP;
+      }
+      var cursor = top + (subHeight - childTotal) / 2;
+      for (var j = 0; j < kids.length; j++) {
+        var child = kids[j];
+        var childX = dir > 0
+          ? node.x + mindmapNodeWidth(node) + MINDMAP_H_GAP
+          : node.x - MINDMAP_H_GAP - mindmapNodeWidth(child);
+        placeBranch(child.id, childX, cursor, dir);
+        cursor += (heights[child.id] || mindmapNodeHeight(child)) + MINDMAP_V_GAP;
+      }
+    }
+    var root = tree.root;
+    var rootHeight = mindmapNodeHeight(root);
+    root.x = 0;
+    root.y = Math.round(-rootHeight / 2);
+    var branchNodes = tree.children[root.id] || [];
+    var branches = branchNodes.map(function (node) {
+      return { id: node.id, height: heights[node.id] || mindmapNodeHeight(node) };
+    });
+    var left = [];
+    var right = [];
+    var leftLoad = 0;
+    var rightLoad = 0;
+    branches.forEach(function (branch) {
+      if (leftLoad < rightLoad) {
+        left.push(branch);
+        leftLoad += branch.height + MINDMAP_V_GAP;
+      } else {
+        right.push(branch);
+        rightLoad += branch.height + MINDMAP_V_GAP;
+      }
+    });
+    function sideHeight(list) {
+      if (!list.length) return 0;
+      var total = 0;
+      for (var i = 0; i < list.length; i++) {
+        total += list[i].height;
+        if (i > 0) total += MINDMAP_V_GAP;
+      }
+      return total;
+    }
+    var cursorLeft = -sideHeight(left) / 2;
+    for (var li = 0; li < left.length; li++) {
+      placeBranch(left[li].id, -MINDMAP_H_GAP - MINDMAP_NODE_WIDTH, cursorLeft, -1);
+      cursorLeft += left[li].height + MINDMAP_V_GAP;
+    }
+    var cursorRight = -sideHeight(right) / 2;
+    for (var ri = 0; ri < right.length; ri++) {
+      placeBranch(right[ri].id, MINDMAP_ROOT_WIDTH + MINDMAP_H_GAP, cursorRight, 1);
+      cursorRight += right[ri].height + MINDMAP_V_GAP;
+    }
+    var minY = Infinity;
+    mm.nodes.forEach(function (node) {
+      node.x = mindmapClamp(Math.round(node.x), -1000000, 1000000);
+      node.y = mindmapClamp(Math.round(node.y), -1000000, 1000000);
+      minY = Math.min(minY, node.y);
+    });
+    if (isFinite(minY)) {
+      mm.nodes.forEach(function (node) {
+        node.y = mindmapClamp(Math.round(node.y - minY), -1000000, 1000000);
+      });
+    }
+  }
+
+  function applyAutoMindmapLayout(options) {
+    options = options || {};
+    var mm = state.mindmap;
+    if (!mm.nodes.length) return;
+    mindmapApplyAutoLayout();
+    updateMindmapNodePositions();
+    updateMindmapEdges();
+    if (options.fit !== false) fitMindmapView();
+    else applyMindmapTransform();
+    if (options.save !== false) queueMindmapSave();
+    updateMindmapSelectionUi();
+  }
+
+  function revealMindmapNode(nodeId) {
+    var mm = state.mindmap;
+    var node = mindmapNodeById(nodeId);
+    var stage = byId('mindmap-stage');
+    if (!node || !stage) return;
+    var rect = stage.getBoundingClientRect();
+    if (rect.width < 20 || rect.height < 20) return;
+    var left = node.x * mm.zoom + mm.panX;
+    var top = node.y * mm.zoom + mm.panY;
+    var right = left + mindmapNodeWidth(node) * mm.zoom;
+    var bottom = top + mindmapNodeHeight(node) * mm.zoom;
+    var margin = Math.min(90, rect.width * 0.22);
+    if (right - left > rect.width - margin * 2) margin = 8;
+    if (left < margin) mm.panX += margin - left;
+    else if (right > rect.width - margin) mm.panX -= right - (rect.width - margin);
+    if (top < margin) mm.panY += margin - top;
+    else if (bottom > rect.height - margin) mm.panY -= bottom - (rect.height - margin);
+    applyMindmapTransform();
+  }
+
+  function selectMindmapNode(id) {
+    state.mindmap.selectedId = id || null;
+    updateMindmapSelectionUi();
+  }
+
+  function queueMindmapSave() {
+    var mm = state.mindmap;
+    if (!mm.docId) return;
+    mm.dirty = true;
+    mm.saveError = false;
+    updateMindmapSaveState();
+    if (mm.saveTimer) clearTimeout(mm.saveTimer);
+    var docId = mm.docId;
+    mm.saveTimer = setTimeout(function () {
+      mm.saveTimer = null;
+      if (mm.docId === docId) saveMindmapNow().catch(function () {});
+    }, MINDMAP_SAVE_DELAY);
+  }
+
+  function flushMindmapSave() {
+    var mm = state.mindmap;
+    if (mm.saveTimer) {
+      clearTimeout(mm.saveTimer);
+      mm.saveTimer = null;
+    }
+    if (mm.saving || mm.dirty) return saveMindmapNow();
+    return Promise.resolve();
+  }
+
+  function saveMindmapNow() {
+    var mm = state.mindmap;
+    if (!mm.docId) return Promise.resolve();
+    if (mm.saving) {
+      mm.saveAgain = true;
+      return mm.savePromise || Promise.resolve();
+    }
+    if (!mm.dirty) return Promise.resolve();
+    var docId = mm.docId;
+    var payload = {
+      title: mm.title || '',
+      source: mm.source === 'ai' ? 'ai' : 'manual',
+      nodes: mm.nodes.map(function (node) {
+        return {
+          id: node.id,
+          text: node.text,
+          parent_id: node.parent_id === undefined ? null : node.parent_id,
+          color: node.color,
+          x: node.x,
+          y: node.y
+        };
+      })
+    };
+    mm.dirty = false;
+    mm.saving = true;
+    mm.saveAgain = false;
+    updateMindmapSaveState();
+    var promise = api('/api/documents/' + encodeURIComponent(docId) + '/mindmap', {
+      method: 'PUT',
+      body: payload,
+      timeout: 30000
+    }).then(function (result) {
+      if (mm.docId === docId) {
+        var map = result && result.mindmap;
+        if (map) {
+          if (map.title) mm.title = map.title;
+          if (map.source === 'ai' || map.source === 'manual') mm.source = map.source;
+        }
+        mm.saving = false;
+        mm.savePromise = null;
+        mm.saveError = false;
+        if (mm.saveAgain && mm.dirty) {
+          mm.saveAgain = false;
+          return saveMindmapNow();
+        }
+        mm.saveAgain = false;
+        updateMindmapSaveState();
+      }
+      return result;
+    }, function (err) {
+      if (mm.docId === docId) {
+        mm.saving = false;
+        mm.savePromise = null;
+        mm.saveAgain = false;
+        mm.dirty = true;
+        mm.saveError = true;
+        updateMindmapSaveState();
+        toast('导图保存失败：' + (err && err.message ? err.message : '未知错误'), 'error');
+      }
+      throw err;
+    });
+    mm.savePromise = promise;
+    return promise;
+  }
+
+  async function openMindmap(docId, options) {
+    options = options || {};
+    var mm = state.mindmap;
+    if (state.view === 'mindmap' && String(mm.docId) === String(docId)) return;
+    if (mm.saveTimer) {
+      clearTimeout(mm.saveTimer);
+      mm.saveTimer = null;
+    }
+    if (mm.dirty || mm.saving) {
+      try {
+        await flushMindmapSave();
+      } catch (err) {
+        return;
+      }
+    }
+    if (state.view !== 'mindmap') mindmapReturnScrollY = window.scrollY || 0;
+    mindmapGenerateSeq++;
+    var meta = mindmapNodeMeta(docId);
+    var title = meta && meta.title ? meta.title : '知识导图';
+    var backView = options.backView === 'reader' ? 'reader' : 'library';
+    mm.docId = docId;
+    mm.title = title;
+    mm.nodes = [];
+    mm.source = 'manual';
+    mm.backView = backView;
+    mm.selectedId = null;
+    mm.zoom = 1;
+    mm.panX = 0;
+    mm.panY = 0;
+    mm.dirty = false;
+    mm.saving = false;
+    mm.saveAgain = false;
+    mm.savePromise = null;
+    mm.saveError = false;
+    mm.loading = true;
+    mm.generating = false;
+    mm.needsFit = true;
+    cancelMindmapInteraction();
+    showView('mindmap');
+    renderMindmap();
+    try {
+      var result = await api('/api/documents/' + encodeURIComponent(docId) + '/mindmap', { timeout: 20000 });
+      if (String(mm.docId) !== String(docId)) return;
+      var map = result && result.mindmap;
+      if (map && Array.isArray(map.nodes) && map.nodes.length) {
+        mm.title = map.title || title;
+        mm.nodes = mindmapNormalizeLocalNodes(map.nodes);
+        mm.source = map.source === 'ai' ? 'ai' : 'manual';
+      } else {
+        mm.title = title;
+        mm.nodes = [];
+        mm.source = 'manual';
+      }
+      mm.loading = false;
+      mm.needsFit = true;
+    } catch (err) {
+      if (String(mm.docId) !== String(docId)) return;
+      mm.loading = false;
+      if (state.view === 'mindmap') {
+        toast('加载导图失败：' + (err && err.message ? err.message : '未知错误'), 'error');
+        returnToMindmapBackView();
+      }
+      return;
+    }
+    if (String(mm.docId) === String(docId) && state.view === 'mindmap') renderMindmap();
+  }
+
+  function returnToMindmapBackView() {
+    var mm = state.mindmap;
+    var view = mm.backView === 'reader' && state.currentDoc ? 'reader' : 'library';
+    var y = mindmapReturnScrollY || 0;
+    showView(view);
+    requestAnimationFrame(function () {
+      window.scrollTo(0, y);
+    });
+  }
+
+  function openMindmapTextModal(initialText, options) {
+    options = options || {};
+    return new Promise(function (resolve) {
+      var settled = false;
+      function settle(value) {
+        if (settled) return;
+        settled = true;
+        resolve(value);
+      }
+      var token = openModal({
+        title: options.title || '编辑节点',
+        size: 'small',
+        eyebrow: 'MIND MAP',
+        autofocus: true,
+        body:
+          '<div class="field">' +
+            '<label for="mindmap-node-input">节点文字</label>' +
+            '<textarea id="mindmap-node-input" rows="3" maxlength="120" placeholder="写下一个概念或要点"></textarea>' +
+            '<p class="field-hint">最多 120 个字。</p>' +
+          '</div>' +
+          '<p class="form-message error" id="mindmap-node-error" hidden></p>' +
+          '<div class="modal-actions">' +
+            '<button type="button" class="btn ghost" data-mm-node-cancel>取消</button>' +
+            '<button type="button" class="btn primary" data-mm-node-save>保存</button>' +
+          '</div>',
+        onClose: function () { settle(null); },
+        onMount: function (body, tok) {
+          var input = body.querySelector('#mindmap-node-input');
+          var error = body.querySelector('#mindmap-node-error');
+          var cancel = body.querySelector('[data-mm-node-cancel]');
+          var save = body.querySelector('[data-mm-node-save]');
+          if (input) input.value = initialText || '';
+          function showError(message) {
+            if (!error) return;
+            error.textContent = message;
+            error.hidden = false;
+          }
+          function submit() {
+            var text = String(input ? input.value : '').replace(/[ \t\r\n]+/g, ' ').trim();
+            if (!text) {
+              showError('请输入节点文字。');
+              if (input) input.focus();
+              return;
+            }
+            if (cpLen(text) > 120) {
+              showError('节点文字最多 120 字。');
+              if (input) input.focus();
+              return;
+            }
+            settle(text);
+            tok.close();
+          }
+          if (cancel) cancel.addEventListener('click', function () { tok.close(); });
+          if (save) save.addEventListener('click', submit);
+          if (input) input.addEventListener('keydown', function (e) {
+            if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+              e.preventDefault();
+              submit();
+            }
+          });
+        }
+      });
+      if (!token) settle(null);
+    });
+  }
+
+  async function editMindmapNode(id) {
+    var mm = state.mindmap;
+    if (mm.loading || mm.generating) return;
+    var node = mindmapNodeById(id);
+    if (!node) return;
+    var text = await openMindmapTextModal(node.text);
+    if (text === null) return;
+    var current = mindmapNodeById(id);
+    if (!current) return;
+    if (current.text === text) return;
+    current.text = text;
+    renderMindmapNodes();
+    applyMindmapTransform();
+    queueMindmapSave();
+  }
+
+  function mindmapNewNodeId() {
+    var guard = 0;
+    var id = '';
+    do {
+      guard++;
+      mindmapNodeSeq++;
+      id = 'n' + Date.now().toString(36) + mindmapNodeSeq.toString(36);
+    } while (mindmapNodeById(id) && guard < 200);
+    return id;
+  }
+
+  async function addMindmapChild(parentId) {
+    var mm = state.mindmap;
+    if (mm.loading || mm.generating) return;
+    var parent = mindmapNodeById(parentId);
+    if (!parent) return;
+    if (mm.nodes.length >= MINDMAP_MAX_NODES) {
+      toast('知识导图最多支持 ' + MINDMAP_MAX_NODES + ' 个节点。', 'error');
+      return;
+    }
+    var text = await openMindmapTextModal('', { title: '添加子节点' });
+    if (text === null) return;
+    var currentParent = mindmapNodeById(parentId);
+    if (!currentParent) return;
+    if (mm.nodes.length >= MINDMAP_MAX_NODES) {
+      toast('知识导图最多支持 ' + MINDMAP_MAX_NODES + ' 个节点。', 'error');
+      return;
+    }
+    var siblings = mm.nodes.filter(function (node) {
+      return String(node.parent_id) === String(parentId);
+    });
+    var dir = 1;
+    if (siblings.length) {
+      dir = siblings[0].x >= currentParent.x ? 1 : -1;
+    } else if (!mindmapIsRoot(currentParent)) {
+      dir = currentParent.x >= 0 ? 1 : -1;
+    }
+    var x = dir > 0
+      ? currentParent.x + mindmapNodeWidth(currentParent) + MINDMAP_H_GAP
+      : currentParent.x - MINDMAP_H_GAP - MINDMAP_NODE_WIDTH;
+    var y = currentParent.y;
+    if (siblings.length) {
+      var bottom = -Infinity;
+      siblings.forEach(function (sibling) {
+        bottom = Math.max(bottom, sibling.y + mindmapNodeHeight(sibling));
+      });
+      if (isFinite(bottom)) y = bottom + MINDMAP_V_GAP;
+    }
+    var node = {
+      id: mindmapNewNodeId(),
+      text: text,
+      parent_id: currentParent.id,
+      color: currentParent.color,
+      x: mindmapClamp(Math.round(x), -1000000, 1000000),
+      y: mindmapClamp(Math.round(y), -1000000, 1000000)
+    };
+    mm.nodes.push(node);
+    mm.selectedId = node.id;
+    mm.needsFit = false;
+    renderMindmapNodes();
+    applyMindmapTransform();
+    updateMindmapSelectionUi();
+    revealMindmapNode(node.id);
+    queueMindmapSave();
+  }
+
+  async function deleteMindmapNode(id) {
+    var mm = state.mindmap;
+    if (mm.loading || mm.generating) return;
+    var node = mindmapNodeById(id);
+    if (!node) return;
+    if (mindmapIsRoot(node)) {
+      toast('根节点不能删除。', 'info');
+      return;
+    }
+    var parentId = node.parent_id;
+    var confirmed = await confirmDialog({
+      title: '删除这个节点？',
+      message: '“' + node.text + '”以及它下面的子节点都会被删除。',
+      confirmText: '删除',
+      danger: true
+    });
+    if (!confirmed) return;
+    if (!mindmapNodeById(id)) return;
+    var removeIds = mindmapDescendantIds(id);
+    mm.nodes = mm.nodes.filter(function (item) {
+      return removeIds.indexOf(item.id) === -1;
+    });
+    mm.selectedId = parentId && mindmapNodeById(parentId) ? parentId : null;
+    mm.needsFit = false;
+    renderMindmapNodes();
+    applyMindmapTransform();
+    updateMindmapSelectionUi();
+    queueMindmapSave();
+  }
+
+  function recolorMindmapNode(color) {
+    var mm = state.mindmap;
+    if (mm.loading || mm.generating) return;
+    if (MINDMAP_COLORS.indexOf(color) === -1) return;
+    var node = mm.selectedId ? mindmapNodeById(mm.selectedId) : null;
+    if (!node) return;
+    var ids = mindmapDescendantIds(node.id);
+    var changed = false;
+    mm.nodes.forEach(function (item) {
+      if (ids.indexOf(item.id) !== -1 && item.color !== color) {
+        item.color = color;
+        changed = true;
+      }
+    });
+    if (!changed) return;
+    renderMindmapNodes();
+    applyMindmapTransform();
+    queueMindmapSave();
+  }
+
+  function startBlankMindmap() {
+    var mm = state.mindmap;
+    if (mm.loading || mm.generating || !mm.docId) return;
+    var meta = mindmapNodeMeta(mm.docId);
+    var title = mm.title || (meta && meta.title) || '中心主题';
+    var text = cpSlice(title, 0, 120).trim() || '中心主题';
+    mm.title = title;
+    mm.nodes = [{
+      id: mindmapNewNodeId(),
+      text: text,
+      parent_id: null,
+      color: 'green',
+      x: 0,
+      y: 0
+    }];
+    mm.source = 'manual';
+    mm.selectedId = mm.nodes[0].id;
+    mm.zoom = 1;
+    mm.panX = 0;
+    mm.panY = 0;
+    mm.needsFit = true;
+    mm.saveError = false;
+    cancelMindmapInteraction();
+    renderMindmap();
+    applyAutoMindmapLayout({ fit: true, save: false });
+    queueMindmapSave();
+    toast('已创建空白导图，双击节点可以改字', 'success');
+  }
+
+  async function generateMindmapFromAI() {
+    var mm = state.mindmap;
+    if (!mm.docId) return;
+    if (mm.generating) return;
+    if (mm.loading) {
+      toast('导图还在加载，请稍候。', 'info');
+      return;
+    }
+    if (!isAIConfigured()) {
+      var goSettings = await confirmDialog({
+        title: '还没有配置 AI',
+        message: '生成知识导图需要先在 AI 设置里填写 API Key。现在去设置吗？',
+        confirmText: '去设置',
+        cancelText: '先不用'
+      });
+      if (goSettings) showView('settings');
+      return;
+    }
+    if (mm.nodes.length) {
+      var replace = await confirmDialog({
+        title: '重新生成导图？',
+        message: 'AI 会替换当前导图，手动做的修改会丢失。',
+        confirmText: '重新生成',
+        danger: true
+      });
+      if (!replace) return;
+    }
+    if (mm.generating || mm.loading) return;
+    var docId = mm.docId;
+    var seq = ++mindmapGenerateSeq;
+    mm.generating = true;
+    mm.saveError = false;
+    renderMindmapChrome();
+    try {
+      if (mm.dirty || mm.saving) await flushMindmapSave();
+    } catch (err) {
+      if (seq === mindmapGenerateSeq && String(mm.docId) === String(docId)) {
+        mm.generating = false;
+        if (state.view === 'mindmap') renderMindmapChrome();
+      }
+      return;
+    }
+    if (seq !== mindmapGenerateSeq || String(mm.docId) !== String(docId) || state.view !== 'mindmap' || !mm.generating) return;
+    try {
+      var result = await api('/api/documents/' + encodeURIComponent(docId) + '/mindmap/generate', {
+        method: 'POST',
+        timeout: 180000
+      });
+      if (seq !== mindmapGenerateSeq || String(mm.docId) !== String(docId) || state.view !== 'mindmap') return;
+      var map = result && result.mindmap;
+      if (!map || !Array.isArray(map.nodes) || !map.nodes.length) {
+        throw new Error('AI 返回的知识导图是空的，请重试一次。');
+      }
+      mm.title = map.title || mm.title || '知识导图';
+      mm.nodes = mindmapNormalizeLocalNodes(map.nodes);
+      mm.source = 'ai';
+      mm.selectedId = null;
+      mm.generating = false;
+      mm.needsFit = false;
+      renderMindmap();
+      applyAutoMindmapLayout({ fit: true, save: false });
+      queueMindmapSave();
+      toast('知识导图已生成', 'success');
+    } catch (err) {
+      if (seq === mindmapGenerateSeq && String(mm.docId) === String(docId) && state.view === 'mindmap') {
+        mm.generating = false;
+        renderMindmapChrome();
+        applyMindmapTransform();
+        toast('生成导图失败：' + (err && err.message ? err.message : '未知错误'), 'error');
+      }
+    }
+  }
+
+  function cancelMindmapInteraction() {
+    mindmapPointers = {};
+    mindmapPinch = null;
+    mindmapDrag = null;
+    mindmapPan = null;
+  }
+
+  function mindmapActivePointers() {
+    return Object.keys(mindmapPointers).map(function (key) { return mindmapPointers[key]; });
+  }
+
+  function startMindmapPinch() {
+    var list = mindmapActivePointers();
+    if (list.length < 2) return;
+    var stage = byId('mindmap-stage');
+    if (!stage) return;
+    var mm = state.mindmap;
+    var rect = stage.getBoundingClientRect();
+    var a = list[0];
+    var b = list[1];
+    var centerX = (a.x + b.x) / 2;
+    var centerY = (a.y + b.y) / 2;
+    var distance = Math.sqrt(Math.pow(b.x - a.x, 2) + Math.pow(b.y - a.y, 2)) || 1;
+    mindmapPinch = {
+      startDist: distance,
+      startZoom: mm.zoom,
+      worldX: (centerX - rect.left - mm.panX) / mm.zoom,
+      worldY: (centerY - rect.top - mm.panY) / mm.zoom
+    };
+  }
+
+  function onMindmapPointerDown(e) {
+    if (state.view !== 'mindmap') return;
+    var mm = state.mindmap;
+    if (mm.loading || mm.generating) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    var stage = byId('mindmap-stage');
+    if (!stage) return;
+    if (Object.keys(mindmapPointers).length >= 2) return;
+    mindmapPointers[String(e.pointerId)] = { x: e.clientX, y: e.clientY, pointerId: e.pointerId };
+    var count = Object.keys(mindmapPointers).length;
+    if (count === 1) {
+      var nodeEl = e.target.closest ? e.target.closest('.mindmap-node') : null;
+      if (nodeEl) {
+        var nodeId = nodeEl.getAttribute('data-node-id');
+        var node = mindmapNodeById(nodeId);
+        if (node) {
+          selectMindmapNode(nodeId);
+          mindmapDrag = {
+            pointerId: e.pointerId,
+            id: nodeId,
+            startX: e.clientX,
+            startY: e.clientY,
+            nodeX: node.x,
+            nodeY: node.y,
+            moved: false
+          };
+        }
+      } else {
+        selectMindmapNode(null);
+        mindmapPan = {
+          pointerId: e.pointerId,
+          startX: e.clientX,
+          startY: e.clientY,
+          panX: mm.panX,
+          panY: mm.panY
+        };
+      }
+    } else if (count === 2) {
+      if (mindmapDrag) {
+        var drag = mindmapDrag;
+        if (drag.moved) queueMindmapSave();
+        mindmapDrag = null;
+      }
+      mindmapPan = null;
+      startMindmapPinch();
+    }
+  }
+
+  function onMindmapPointerMove(e) {
+    if (state.view !== 'mindmap') return;
+    var pointer = mindmapPointers[String(e.pointerId)];
+    if (!pointer) return;
+    pointer.x = e.clientX;
+    pointer.y = e.clientY;
+    var mm = state.mindmap;
+    if (mindmapPinch) {
+      var list = mindmapActivePointers();
+      if (list.length >= 2) {
+        var stage = byId('mindmap-stage');
+        if (!stage) return;
+        var rect = stage.getBoundingClientRect();
+        var a = list[0];
+        var b = list[1];
+        var distance = Math.sqrt(Math.pow(b.x - a.x, 2) + Math.pow(b.y - a.y, 2)) || 1;
+        var centerX = (a.x + b.x) / 2 - rect.left;
+        var centerY = (a.y + b.y) / 2 - rect.top;
+        var newZoom = mindmapClamp(mindmapPinch.startZoom * (distance / mindmapPinch.startDist), MINDMAP_MIN_ZOOM, MINDMAP_MAX_ZOOM);
+        mm.zoom = newZoom;
+        mm.panX = centerX - mindmapPinch.worldX * newZoom;
+        mm.panY = centerY - mindmapPinch.worldY * newZoom;
+        applyMindmapTransform();
+      }
+      e.preventDefault();
+      return;
+    }
+    if (mindmapDrag && mindmapDrag.pointerId === e.pointerId) {
+      var node = mindmapNodeById(mindmapDrag.id);
+      if (!node) return;
+      var dx = e.clientX - mindmapDrag.startX;
+      var dy = e.clientY - mindmapDrag.startY;
+      if (Math.abs(dx) > 3 || Math.abs(dy) > 3) mindmapDrag.moved = true;
+      if (mindmapDrag.moved) {
+        node.x = Math.round(mindmapClamp(mindmapDrag.nodeX + dx / mm.zoom, -1000000, 1000000));
+        node.y = Math.round(mindmapClamp(mindmapDrag.nodeY + dy / mm.zoom, -1000000, 1000000));
+        updateMindmapNodePositions();
+        updateMindmapEdges();
+      }
+      e.preventDefault();
+      return;
+    }
+    if (mindmapPan && mindmapPan.pointerId === e.pointerId) {
+      mm.panX = mindmapPan.panX + (e.clientX - mindmapPan.startX);
+      mm.panY = mindmapPan.panY + (e.clientY - mindmapPan.startY);
+      applyMindmapTransform();
+      e.preventDefault();
+    }
+  }
+
+  function onMindmapPointerEnd(e) {
+    if (state.view !== 'mindmap') return;
+    var key = String(e.pointerId);
+    delete mindmapPointers[key];
+    if (mindmapPinch) {
+      if (Object.keys(mindmapPointers).length < 2) {
+        mindmapPinch = null;
+        mindmapDrag = null;
+        mindmapPan = null;
+        mindmapPointers = {};
+      }
+      return;
+    }
+    if (mindmapDrag && mindmapDrag.pointerId === e.pointerId) {
+      var drag = mindmapDrag;
+      mindmapDrag = null;
+      if (drag.moved) queueMindmapSave();
+    }
+    if (mindmapPan && mindmapPan.pointerId === e.pointerId) mindmapPan = null;
+  }
+
+  function onMindmapWheel(e) {
+    if (state.view !== 'mindmap') return;
+    var mm = state.mindmap;
+    if (mm.loading || mm.generating) return;
+    e.preventDefault();
+    var factor = e.deltaY < 0 ? 1.1 : 1 / 1.1;
+    setMindmapZoom(mm.zoom * factor, e.clientX, e.clientY);
+  }
+
+  function bindMindmapEvents() {
+    var back = byId('mindmap-back');
+    if (back) back.addEventListener('click', returnToMindmapBackView);
+    var arrange = byId('mindmap-arrange');
+    if (arrange) arrange.addEventListener('click', function () {
+      if (!state.mindmap.nodes.length) return;
+      applyAutoMindmapLayout({ fit: true, save: true });
+    });
+    var ai = byId('mindmap-ai');
+    if (ai) ai.addEventListener('click', function () { generateMindmapFromAI(); });
+    var emptyAi = byId('mindmap-empty-ai');
+    if (emptyAi) emptyAi.addEventListener('click', function () { generateMindmapFromAI(); });
+    var blank = byId('mindmap-empty-blank');
+    if (blank) blank.addEventListener('click', startBlankMindmap);
+    var edit = byId('mindmap-edit-selected');
+    if (edit) edit.addEventListener('click', function () {
+      if (state.mindmap.selectedId) editMindmapNode(state.mindmap.selectedId);
+    });
+    var add = byId('mindmap-add-child');
+    if (add) add.addEventListener('click', function () {
+      if (state.mindmap.selectedId) addMindmapChild(state.mindmap.selectedId);
+    });
+    var del = byId('mindmap-delete-selected');
+    if (del) del.addEventListener('click', function () {
+      if (state.mindmap.selectedId) deleteMindmapNode(state.mindmap.selectedId);
+    });
+    var selection = byId('mindmap-selection');
+    if (selection) selection.addEventListener('click', function (e) {
+      var btn = e.target.closest ? e.target.closest('[data-mm-color]') : null;
+      if (!btn) return;
+      recolorMindmapNode(btn.getAttribute('data-mm-color'));
+    });
+    var zoomOut = byId('mindmap-zoom-out');
+    if (zoomOut) zoomOut.addEventListener('click', function () { setMindmapZoom(state.mindmap.zoom * 0.8); });
+    var zoomIn = byId('mindmap-zoom-in');
+    if (zoomIn) zoomIn.addEventListener('click', function () { setMindmapZoom(state.mindmap.zoom * 1.25); });
+    var fit = byId('mindmap-fit');
+    if (fit) fit.addEventListener('click', fitMindmapView);
+    var stage = byId('mindmap-stage');
+    if (stage) {
+      if (window.PointerEvent) {
+        stage.addEventListener('pointerdown', onMindmapPointerDown);
+        window.addEventListener('pointermove', onMindmapPointerMove, { passive: false });
+        window.addEventListener('pointerup', onMindmapPointerEnd);
+        window.addEventListener('pointercancel', onMindmapPointerEnd);
+      }
+      stage.addEventListener('wheel', onMindmapWheel, { passive: false });
+      stage.addEventListener('dblclick', function (e) {
+        var nodeEl = e.target.closest ? e.target.closest('.mindmap-node') : null;
+        if (!nodeEl) return;
+        e.preventDefault();
+        editMindmapNode(nodeEl.getAttribute('data-node-id'));
+      });
+      stage.addEventListener('keydown', function (e) {
+        if (e.key !== 'Enter' && e.key !== 'Delete' && e.key !== 'Backspace') return;
+        var nodeEl = e.target.closest ? e.target.closest('.mindmap-node') : null;
+        if (!nodeEl) return;
+        var node = mindmapNodeById(nodeEl.getAttribute('data-node-id'));
+        if (!node) return;
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          editMindmapNode(node.id);
+        } else if (!mindmapIsRoot(node)) {
+          e.preventDefault();
+          deleteMindmapNode(node.id);
+        }
+      });
+    }
+    window.addEventListener('resize', function () {
+      if (state.view === 'mindmap') applyMindmapTransform();
+    });
+  }
+
   function bindGlobalEvents() {
     document.addEventListener('click', function (e) {
       var target = e.target;
@@ -5062,12 +6309,14 @@
         if (state.view === 'reader') flushProgress();
         finishInkStroke();
         flushInkSave().catch(function () {});
+        flushMindmapSave().catch(function () {});
       }
     });
     window.addEventListener('pagehide', function () {
       if (state.view === 'reader') flushProgress();
       finishInkStroke();
       flushInkSave().catch(function () {});
+      flushMindmapSave().catch(function () {});
     });
   }
 
@@ -5093,6 +6342,7 @@
       bindLibraryEvents();
       bindReaderEvents();
       bindInkEvents();
+      bindMindmapEvents();
       bindQuestionEvents();
       bindDialogueEvents();
       bindSettingsEvents();

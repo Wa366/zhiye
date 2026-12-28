@@ -126,6 +126,14 @@ CREATE TABLE IF NOT EXISTS document_ink (
     pages_json TEXT NOT NULL DEFAULT '{}',
     updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS mindmaps (
+    doc_id TEXT PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,
+    title TEXT NOT NULL,
+    nodes_json TEXT NOT NULL DEFAULT '[]',
+    source TEXT NOT NULL DEFAULT 'manual',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -474,6 +482,60 @@ def save_document_ink(doc_id: str, pages: dict) -> dict:
             (doc_id, payload, timestamp),
         )
     return {"pages": pages, "updated_at": timestamp}
+
+
+# -------------------------------------------------------------- mindmaps
+
+def get_mindmap(doc_id: str) -> dict | None:
+    """Return the saved knowledge mindmap for a document, or None."""
+    with connect() as conn:
+        row = conn.execute(
+            "SELECT title, nodes_json, source, created_at, updated_at "
+            "FROM mindmaps WHERE doc_id = ?",
+            (doc_id,),
+        ).fetchone()
+    if row is None:
+        return None
+    nodes = _json(row["nodes_json"], [])
+    if not isinstance(nodes, list):
+        nodes = []
+    return {
+        "title": row["title"],
+        "nodes": nodes,
+        "source": row["source"],
+        "created_at": row["created_at"],
+        "updated_at": row["updated_at"],
+    }
+
+
+def save_mindmap(doc_id: str, title: str, nodes: list, source: str) -> dict:
+    """Create or replace a document's mindmap. Raises ValueError when the document is missing."""
+    timestamp = now_iso()
+    payload = json.dumps(nodes, ensure_ascii=False, separators=(",", ":"))
+    with connect() as conn:
+        exists = conn.execute("SELECT 1 FROM documents WHERE id = ?", (doc_id,)).fetchone()
+        if exists is None:
+            raise ValueError("文档不存在")
+        conn.execute(
+            "INSERT INTO mindmaps (doc_id, title, nodes_json, source, created_at, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, ?) "
+            "ON CONFLICT(doc_id) DO UPDATE SET title = excluded.title, "
+            "nodes_json = excluded.nodes_json, source = excluded.source, "
+            "updated_at = excluded.updated_at",
+            (doc_id, title, payload, source, timestamp, timestamp),
+        )
+        row = conn.execute(
+            "SELECT title, nodes_json, source, created_at, updated_at "
+            "FROM mindmaps WHERE doc_id = ?",
+            (doc_id,),
+        ).fetchone()
+    return {
+        "title": row["title"],
+        "nodes": _json(row["nodes_json"], []),
+        "source": row["source"],
+        "created_at": row["created_at"],
+        "updated_at": row["updated_at"],
+    }
 
 
 # -------------------------------------------------------------- annotations

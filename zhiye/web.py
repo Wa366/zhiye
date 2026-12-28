@@ -16,7 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import VERSION as PYDANTIC_VERSION, BaseModel, Field, conlist
 from starlette.concurrency import run_in_threadpool
 
-from . import ai, db, parsers, quiz, search
+from . import ai, db, mindmap, parsers, quiz, search
 from .config import (
     ALLOWED_COLORS,
     APP_NAME,
@@ -226,6 +226,12 @@ class WebQuestionRequest(BaseModel):
 
 class InkUpdate(BaseModel):
     pages: dict[str, list[dict]] = Field(default_factory=dict)
+
+
+class MindmapUpdate(BaseModel):
+    title: str = ""
+    nodes: list[dict] = Field(default_factory=list)
+    source: str = "manual"
 
 
 class FolderRequest(BaseModel):
@@ -558,6 +564,32 @@ def get_document_ink(doc_id: str) -> dict:
 def save_document_ink(doc_id: str, body: InkUpdate) -> dict:
     pages = _normalize_ink_pages(doc_id, body.pages)
     return db.save_document_ink(doc_id, pages)
+
+
+# -------------------------------------------------------------- mindmap
+
+@app.get("/api/documents/{doc_id}/mindmap")
+def get_document_mindmap(doc_id: str) -> dict:
+    _require_doc(doc_id)
+    return {"mindmap": db.get_mindmap(doc_id)}
+
+
+@app.put("/api/documents/{doc_id}/mindmap")
+def save_document_mindmap(doc_id: str, body: MindmapUpdate) -> dict:
+    doc = _require_doc(doc_id)
+    nodes = mindmap.normalize_nodes(body.nodes)
+    title = mindmap.normalize_title(body.title, doc["title"])
+    source = mindmap.normalize_source(body.source)
+    return {"mindmap": db.save_mindmap(doc_id, title, nodes, source)}
+
+
+@app.post("/api/documents/{doc_id}/mindmap/generate")
+def generate_document_mindmap(doc_id: str) -> dict:
+    doc = _require_doc(doc_id)
+    settings = db.load_settings()
+    if not ai.is_configured(settings):
+        raise HTTPException(status_code=400, detail="生成知识导图需要 AI，请先到设置页填写 API Key。")
+    return {"mindmap": mindmap.generate_mindmap(settings, doc)}
 
 
 # -------------------------------------------------------------- annotations
