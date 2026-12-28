@@ -11,6 +11,7 @@ import hashlib
 import os
 import re
 import shutil
+import ssl
 import subprocess
 import sys
 import threading
@@ -229,6 +230,26 @@ def _friendly_http_error(exc: Exception) -> str:
     return "无法连接 GitHub 检查更新，请检查网络后重试。"
 
 
+def _ssl_context() -> ssl.SSLContext:
+    """创建更新请求使用的 TLS 校验上下文。
+
+    系统信任库可能包含本机代理或企业网络使用的根证书，因此先使用
+    ssl.create_default_context()，再合并 certifi 的公共根证书，兼容
+    Windows 系统和 Android/Chaquopy 环境。
+    """
+    context = ssl.create_default_context()
+    try:
+        import certifi
+    except Exception:
+        certifi = None
+    if certifi is not None:
+        try:
+            context.load_verify_locations(cafile=certifi.where())
+        except (OSError, ssl.SSLError):
+            pass
+    return context
+
+
 def _fetch_latest_release() -> dict[str, Any]:
     headers = {
         "Accept": "application/vnd.github+json",
@@ -236,7 +257,12 @@ def _fetch_latest_release() -> dict[str, Any]:
         "User-Agent": "Zhiye/" + str(config.APP_VERSION),
     }
     try:
-        with httpx.Client(timeout=CHECK_TIMEOUT, follow_redirects=True, headers=headers) as client:
+        with httpx.Client(
+            timeout=CHECK_TIMEOUT,
+            follow_redirects=True,
+            headers=headers,
+            verify=_ssl_context(),
+        ) as client:
             response = client.get(RELEASE_API_URL)
     except httpx.HTTPError as exc:
         raise UpdateError(_friendly_http_error(exc)) from exc
@@ -454,7 +480,12 @@ def _download_worker(asset: dict[str, Any], target: Path) -> None:
             "Accept": "application/octet-stream",
             "User-Agent": "Zhiye/" + str(config.APP_VERSION),
         }
-        with httpx.Client(timeout=DOWNLOAD_TIMEOUT, follow_redirects=True, headers=headers) as client:
+        with httpx.Client(
+            timeout=DOWNLOAD_TIMEOUT,
+            follow_redirects=True,
+            headers=headers,
+            verify=_ssl_context(),
+        ) as client:
             with client.stream("GET", url) as response:
                 if int(response.status_code) != 200:
                     raise UpdateError("更新包下载失败（HTTP {0}）。".format(response.status_code))

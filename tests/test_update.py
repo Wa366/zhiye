@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import ssl
 import threading
 import time
 from contextlib import contextmanager
@@ -123,6 +124,51 @@ def test_asset_url_whitelist_and_loopback_only():
     assert not update._asset_url_is_safe("https://evil.example/a")
     assert not update._asset_url_is_safe("http://github.com/a")
     assert not update._asset_url_is_safe("ftp://github.com/a")
+
+
+def test_update_clients_use_system_ssl_context(monkeypatch, tmp_path):
+    contexts = []
+    real_client = update.httpx.Client
+
+    class FakeResponse:
+        status_code = 200
+        headers = {}
+
+        def json(self):
+            return _release()
+
+    class FakeClient:
+        def __init__(self, **kwargs):
+            contexts.append(kwargs.get("verify"))
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def get(self, url):
+            return FakeResponse()
+
+    monkeypatch.setattr(update.httpx, "Client", FakeClient)
+    assert update._fetch_latest_release()["tag_name"] == "v" + NEW_VERSION
+    assert isinstance(contexts[-1], ssl.SSLContext)
+
+    def recording_client(*args, **kwargs):
+        contexts.append(kwargs.get("verify"))
+        return real_client(*args, **kwargs)
+
+    monkeypatch.setattr(update.httpx, "Client", recording_client)
+    update.reset_state()
+    monkeypatch.setenv("ZHIYE_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("ZHIYE_PLATFORM", "android")
+    payload = b"ssl download payload"
+    with _asset_server(payload) as url:
+        monkeypatch.setattr(update, "_fetch_latest_release", lambda: _release(data=payload, url=url))
+        update.start_download()
+        ready = _wait_for_download()
+    assert ready["state"] == "ready", ready.get("error")
+    assert isinstance(contexts[-1], ssl.SSLContext)
 
 
 def test_check_update_finds_android_update_and_caches(monkeypatch):
