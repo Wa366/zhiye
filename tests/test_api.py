@@ -35,7 +35,7 @@ def test_health_meta_and_empty_library(api):
     assert api.get("/api/health").json() == {
         "ok": True,
         "app": "知页",
-        "version": "1.1.1",
+        "version": "1.2.0",
     }
 
     meta = api.get("/api/meta").json()
@@ -1143,3 +1143,81 @@ def test_dialogue_creation_reply_and_deletion_with_mocked_ai(api, monkeypatch):
     assert api.delete("/api/dialogues/" + dialogue_id).json() == {"ok": True}
     assert api.get("/api/dialogues/" + dialogue_id).status_code == 404
     assert api.get("/api/dialogues").json()["dialogues"] == []
+
+
+def test_notes_crud_linking_validation_and_document_deletion(api):
+    created = api.post("/api/notes", json={"title": "  ", "content": "第一条记事"})
+    assert created.status_code == 200, created.text
+    note = created.json()["note"]
+    note_id = note["id"]
+    assert note["title"] == "未命名记事"
+    assert note["content"] == "第一条记事"
+    assert note["doc_id"] is None
+    assert note["doc_title"] == ""
+
+    assert api.get("/api/stats").json()["notes"] == 1
+    assert api.get("/api/notes").json()["notes"][0]["id"] == note_id
+
+    doc = upload_text(api)
+    linked = api.put(
+        "/api/notes/" + note_id,
+        json={"title": "  关联\n资料  ", "doc_id": doc["id"]},
+    )
+    assert linked.status_code == 200, linked.text
+    linked_note = linked.json()["note"]
+    assert linked_note["title"] == "关联 资料"
+    assert linked_note["content"] == "第一条记事"
+    assert linked_note["doc_id"] == doc["id"]
+    assert linked_note["doc_title"] == doc["title"]
+
+    standalone = api.post(
+        "/api/notes", json={"title": "独立记事", "content": "不关联资料"}
+    )
+    assert standalone.status_code == 200, standalone.text
+    standalone_id = standalone.json()["note"]["id"]
+    assert standalone.json()["note"]["doc_id"] is None
+    assert {item["id"] for item in api.get("/api/notes").json()["notes"]} == {
+        note_id,
+        standalone_id,
+    }
+
+    unlinked = api.put("/api/notes/" + note_id, json={"doc_id": None})
+    assert unlinked.status_code == 200, unlinked.text
+    assert unlinked.json()["note"]["doc_id"] is None
+    assert unlinked.json()["note"]["doc_title"] == ""
+    assert unlinked.json()["note"]["content"] == "第一条记事"
+
+    missing_doc = api.put(
+        "/api/notes/" + note_id, json={"doc_id": "missing-document"}
+    )
+    assert missing_doc.status_code == 400
+    assert "链接的资料不存在" in missing_doc.json()["detail"]
+
+    too_long_title = api.put(
+        "/api/notes/" + note_id, json={"title": "长" * 201}
+    )
+    assert too_long_title.status_code == 422
+    too_long_content = api.put(
+        "/api/notes/" + note_id, json={"content": "字" * 50001}
+    )
+    assert too_long_content.status_code == 422
+    assert api.get("/api/notes/" + note_id).json()["note"]["title"] == "关联 资料"
+
+    linked_again = api.put(
+        "/api/notes/" + note_id, json={"doc_id": doc["id"]}
+    )
+    assert linked_again.status_code == 200, linked_again.text
+    assert api.delete("/api/documents/" + doc["id"]).status_code == 200
+    after_delete = api.get("/api/notes/" + note_id).json()["note"]
+    assert after_delete["id"] == note_id
+    assert after_delete["doc_id"] is None
+    assert after_delete["doc_title"] == ""
+    assert after_delete["content"] == "第一条记事"
+
+    assert api.get("/api/notes/nope").status_code == 404
+    assert api.put("/api/notes/nope", json={"title": "x"}).status_code == 404
+    assert api.delete("/api/notes/nope").status_code == 404
+    assert api.delete("/api/notes/" + standalone_id).json() == {"ok": True}
+    assert api.get("/api/notes/" + standalone_id).status_code == 404
+    assert api.get("/api/notes").json()["notes"][0]["id"] == note_id
+    assert api.get("/api/stats").json()["notes"] == 1

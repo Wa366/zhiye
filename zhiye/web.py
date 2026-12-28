@@ -1,6 +1,7 @@
 """FastAPI 应用：本地阅读、批注、AI 出题、联网题目与英语情景对话。"""
 from __future__ import annotations
 
+import hashlib
 import math
 import re
 import uuid
@@ -16,7 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import VERSION as PYDANTIC_VERSION, BaseModel, Field, conlist
 from starlette.concurrency import run_in_threadpool
 
-from . import ai, db, mindmap, parsers, quiz, search
+from . import ai, db, mindmap, parsers, quiz, search, sync
 from .config import (
     ALLOWED_COLORS,
     APP_NAME,
@@ -280,6 +281,27 @@ class DialogueMessage(BaseModel):
     content: str = Field(min_length=1, max_length=2000)
 
 
+class SyncHostStartRequest(BaseModel):
+    port: int = Field(default=23862, ge=0, le=65535)
+
+
+class SyncConnectRequest(BaseModel):
+    url: str = Field(min_length=1, max_length=500)
+    code: str = Field(min_length=1, max_length=32)
+
+
+class NoteCreate(BaseModel):
+    title: str = Field(default="", max_length=200)
+    content: str = Field(default="", max_length=50000)
+    doc_id: str | None = None
+
+
+class NoteUpdate(BaseModel):
+    title: str | None = Field(default=None, max_length=200)
+    content: str | None = Field(default=None, max_length=50000)
+    doc_id: str | None = None
+
+
 def _model_fields_set(model: BaseModel) -> set[str]:
     """Pydantic v2 uses model_fields_set; v1 (Android) only has __fields_set__."""
     fields = getattr(model, "model_fields_set", None)
@@ -457,6 +479,7 @@ async def upload_document(file: UploadFile = File(...), folder_id: str = Form(""
         safe = "upload" + ext
     target = library_dir() / (uuid.uuid4().hex + "_" + safe)
     size = 0
+    hasher = hashlib.sha256()
     try:
         with target.open("wb") as handle:
             while True:
@@ -464,6 +487,7 @@ async def upload_document(file: UploadFile = File(...), folder_id: str = Form(""
                 if not chunk:
                     break
                 size += len(chunk)
+                hasher.update(chunk)
                 if size > MAX_UPLOAD_BYTES:
                     raise HTTPException(
                         status_code=413,
@@ -489,6 +513,7 @@ async def upload_document(file: UploadFile = File(...), folder_id: str = Form(""
                 meta=meta,
                 char_count=int(parsed.get("char_count") or 0),
                 folder_id=folder_id,
+                source_hash=hasher.hexdigest(),
             )
         )
         return {"document": document}
@@ -641,6 +666,50 @@ def update_annotation(annotation_id: str, body: AnnotationUpdate) -> dict:
 def delete_annotation(annotation_id: str) -> dict:
     if not db.delete_annotation(annotation_id):
         raise HTTPException(status_code=404, detail="批注不存在。")
+    return {"ok": True}
+
+
+# ------------------------------------------------------------------ notes
+
+@app.get("/api/notes")
+def list_notes() -> dict:
+    return {"notes": db.list_notes()}
+
+
+@app.get("/api/notes/{note_id}")
+def get_note(note_id: str) -> dict:
+    note = db.get_note(note_id)
+    if note is None:
+        raise HTTPException(status_code=404, detail="记事不存在，可能已经被删除。")
+    return {"note": note}
+
+
+@app.post("/api/notes")
+def create_note(body: NoteCreate) -> dict:
+    note = db.create_note(title=body.title, content=body.content, doc_id=body.doc_id)
+    return {"note": note}
+
+
+@app.put("/api/notes/{note_id}")
+def update_note(note_id: str, body: NoteUpdate) -> dict:
+    fields = _model_fields_set(body)
+    kwargs = {}
+    if "title" in fields:
+        kwargs["title"] = body.title if body.title is not None else ""
+    if "content" in fields:
+        kwargs["content"] = body.content if body.content is not None else ""
+    if "doc_id" in fields:
+        kwargs["doc_id"] = body.doc_id
+    note = db.update_note(note_id, **kwargs)
+    if note is None:
+        raise HTTPException(status_code=404, detail="记事不存在，可能已经被删除。")
+    return {"note": note}
+
+
+@app.delete("/api/notes/{note_id}")
+def delete_note(note_id: str) -> dict:
+    if not db.delete_note(note_id):
+        raise HTTPException(status_code=404, detail="记事不存在，可能已经被删除。")
     return {"ok": True}
 
 
@@ -859,6 +928,34 @@ def test_settings(body: SettingsForm) -> dict:
     if not ai.is_configured(merged):
         raise HTTPException(status_code=400, detail="请先填写 API Key、API 地址和模型名称，再测试连接。")
     return ai.test_connection(merged)
+
+
+# ------------------------------------------------------------------- sync
+
+@app.get("/api/sync/info")
+def sync_info() -> dict:
+    return sync.info()
+
+
+@app.post("/api/sync/host/start")
+def sync_host_start(body: SyncHostStartRequest | None = None) -> dict:
+    port = body.port if body is not None else sync.DEFAULT_HOST_PORT
+    return sync.start_host(port)
+
+
+@app.post("/api/sync/host/stop")
+def sync_host_stop() -> dict:
+    return sync.stop_host()
+
+
+@app.post("/api/sync/host/refresh")
+def sync_host_refresh() -> dict:
+    return sync.refresh_host_code()
+
+
+@app.post("/api/sync/connect")
+def sync_connect(body: SyncConnectRequest) -> dict:
+    return sync.run_sync(body.url, body.code)
 
 
 # --------------------------------------------------------------- static app

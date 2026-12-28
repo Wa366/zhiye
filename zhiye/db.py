@@ -63,8 +63,19 @@ CREATE TABLE IF NOT EXISTS documents (
     furthest_progress REAL NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
     last_opened_at TEXT,
-    folder_id TEXT REFERENCES folders(id) ON DELETE SET NULL
+    folder_id TEXT REFERENCES folders(id) ON DELETE SET NULL,
+    source_hash TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS notes (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL DEFAULT '',
+    content TEXT NOT NULL DEFAULT '',
+    doc_id TEXT REFERENCES documents(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_notes_doc ON notes(doc_id);
 CREATE TABLE IF NOT EXISTS annotations (
     id TEXT PRIMARY KEY,
     doc_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
@@ -138,6 +149,16 @@ CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS sync_local (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sync_tombstones (
+    kind TEXT NOT NULL,
+    id TEXT NOT NULL,
+    deleted_at TEXT NOT NULL,
+    PRIMARY KEY (kind, id)
+);
 """
 
 
@@ -158,6 +179,18 @@ def init_db() -> None:
                 "ALTER TABLE documents ADD COLUMN furthest_progress REAL NOT NULL DEFAULT 0"
             )
             conn.execute("UPDATE documents SET furthest_progress = progress")
+        if "source_hash" not in columns:
+            conn.execute(
+                "ALTER TABLE documents ADD COLUMN source_hash TEXT NOT NULL DEFAULT ''"
+            )
+        if "updated_at" not in columns:
+            conn.execute(
+                "ALTER TABLE documents ADD COLUMN updated_at TEXT NOT NULL DEFAULT ''"
+            )
+        conn.execute(
+            "UPDATE documents SET updated_at = created_at "
+            "WHERE updated_at IS NULL OR updated_at = ''"
+        )
 
 
 def _row(row: sqlite3.Row | None) -> dict | None:
@@ -169,6 +202,15 @@ def _json(value: str, fallback: Any) -> Any:
         return json.loads(value)
     except (TypeError, ValueError):
         return fallback
+
+
+def _record_tombstone(conn: sqlite3.Connection, kind: str, record_id: str) -> None:
+    """记录一次本地删除，供双端同步时传播删除操作。"""
+    conn.execute(
+        "INSERT INTO sync_tombstones (kind, id, deleted_at) VALUES (?, ?, ?) "
+        "ON CONFLICT(kind, id) DO UPDATE SET deleted_at = excluded.deleted_at",
+        (kind, record_id, now_iso()),
+    )
 
 
 # ---------------------------------------------------------------- documents
@@ -186,6 +228,7 @@ def create_document(
     meta: dict,
     char_count: int,
     folder_id: str | None = None,
+    source_hash: str = "",
 ) -> dict:
     doc_id = new_id()
     stamp = now_iso()
@@ -200,14 +243,15 @@ def create_document(
         conn.execute(
             """INSERT INTO documents
             (id, title, filename, ext, path, size, format, blocks_json, outline_json, meta_json,
-             char_count, progress, furthest_progress, created_at, last_opened_at, folder_id)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?)""",
+             char_count, progress, furthest_progress, created_at, last_opened_at, folder_id,
+             source_hash, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?)""",
             (
                 doc_id, title, filename, ext, path, size, fmt,
                 json.dumps(blocks, ensure_ascii=False),
                 json.dumps(outline, ensure_ascii=False),
                 json.dumps(meta, ensure_ascii=False),
-                char_count, stamp, stamp, folder_id,
+                char_count, stamp, stamp, folder_id, source_hash, stamp,
             ),
         )
     return get_document(doc_id)  # type: ignore[return-value]
@@ -309,7 +353,10 @@ def rename_document(doc_id: str, title: str) -> bool:
     if not title:
         return False
     with connect() as conn:
-        cur = conn.execute("UPDATE documents SET title = ? WHERE id = ?", (title[:200], doc_id))
+        cur = conn.execute(
+            "UPDATE documents SET title = ?, updated_at = ? WHERE id = ?",
+            (title[:200], now_iso(), doc_id),
+        )
         return cur.rowcount > 0
 
 
@@ -326,7 +373,123 @@ def delete_document(doc_id: str) -> str | None:
         if row is None:
             return None
         conn.execute("DELETE FROM documents WHERE id = ?", (doc_id,))
+        _record_tombstone(conn, "documents", doc_id)
         return row["path"]
+
+
+# ------------------------------------------------------------------- notes
+
+NOTE_TITLE_MAX = 200
+NOTE_CONTENT_MAX = 50000
+
+NOTE_SELECT = """
+    SELECT n.id, n.title, n.content, n.doc_id, n.created_at, n.updated_at,
+           COALESCE(d.title, '') AS doc_title
+    FROM notes n
+    LEFT JOIN documents d ON d.id = n.doc_id
+"""
+
+
+def _note_dict(row: sqlite3.Row) -> dict:
+    return {
+        "id": row["id"],
+        "title": row["title"],
+        "content": row["content"],
+        "doc_id": row["doc_id"],
+        "doc_title": row["doc_title"],
+        "created_at": row["created_at"],
+        "updated_at": row["updated_at"],
+    }
+
+
+def _clean_note_title(title: str | None) -> str:
+    cleaned = " ".join(str(title or "").split())
+    if not cleaned:
+        cleaned = "未命名记事"
+    if len(cleaned) > NOTE_TITLE_MAX:
+        raise ValueError(f"记事标题不能超过 {NOTE_TITLE_MAX} 个字。")
+    return cleaned
+
+
+def _clean_note_content(content: str | None) -> str:
+    cleaned = str(content or "")
+    if len(cleaned) > NOTE_CONTENT_MAX:
+        raise ValueError(f"记事内容不能超过 {NOTE_CONTENT_MAX} 个字。")
+    return cleaned
+
+
+def _clean_note_doc(conn: sqlite3.Connection, doc_id: str | None) -> str | None:
+    cleaned = (doc_id or "").strip() or None
+    if cleaned is not None:
+        exists = conn.execute(
+            "SELECT 1 FROM documents WHERE id = ?", (cleaned,)
+        ).fetchone()
+        if exists is None:
+            raise ValueError("链接的资料不存在，可能已经被删除。")
+    return cleaned
+
+
+def list_notes() -> list[dict]:
+    with connect() as conn:
+        rows = conn.execute(
+            NOTE_SELECT + " ORDER BY n.updated_at DESC, n.rowid DESC"
+        ).fetchall()
+    return [_note_dict(row) for row in rows]
+
+
+def get_note(note_id: str) -> dict | None:
+    with connect() as conn:
+        row = conn.execute(NOTE_SELECT + " WHERE n.id = ?", (note_id,)).fetchone()
+    return _note_dict(row) if row is not None else None
+
+
+def create_note(*, title: str = "", content: str = "", doc_id: str | None = None) -> dict:
+    clean_title = _clean_note_title(title)
+    clean_content = _clean_note_content(content)
+    note_id = new_id()
+    stamp = now_iso()
+    with connect() as conn:
+        clean_doc = _clean_note_doc(conn, doc_id)
+        conn.execute(
+            """INSERT INTO notes (id, title, content, doc_id, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?)""",
+            (note_id, clean_title, clean_content, clean_doc, stamp, stamp),
+        )
+    return get_note(note_id)  # type: ignore[return-value]
+
+
+def update_note(
+    note_id: str,
+    *,
+    title: str | None = None,
+    content: str | None = None,
+    doc_id: str | None | object = UNSET,
+) -> dict | None:
+    with connect() as conn:
+        row = conn.execute(
+            "SELECT title, content, doc_id FROM notes WHERE id = ?", (note_id,)
+        ).fetchone()
+        if row is None:
+            return None
+        new_title = _clean_note_title(row["title"] if title is None else title)
+        new_content = _clean_note_content(row["content"] if content is None else content)
+        if doc_id is UNSET:
+            new_doc = row["doc_id"]
+        else:
+            new_doc = _clean_note_doc(conn, doc_id)  # type: ignore[arg-type]
+        conn.execute(
+            "UPDATE notes SET title = ?, content = ?, doc_id = ?, updated_at = ? WHERE id = ?",
+            (new_title, new_content, new_doc, now_iso(), note_id),
+        )
+    return get_note(note_id)
+
+
+def delete_note(note_id: str) -> bool:
+    with connect() as conn:
+        cur = conn.execute("DELETE FROM notes WHERE id = ?", (note_id,))
+        if cur.rowcount > 0:
+            _record_tombstone(conn, "notes", note_id)
+        return cur.rowcount > 0
 
 
 # ---------------------------------------------------------------- folders
@@ -431,8 +594,12 @@ def delete_folder(folder_id: str) -> dict | None:
         count = conn.execute(
             "SELECT COUNT(*) FROM documents WHERE folder_id = ?", (folder_id,)
         ).fetchone()[0]
-        conn.execute("UPDATE documents SET folder_id = NULL WHERE folder_id = ?", (folder_id,))
+        conn.execute(
+            "UPDATE documents SET folder_id = NULL, updated_at = ? WHERE folder_id = ?",
+            (now_iso(), folder_id),
+        )
         conn.execute("DELETE FROM folders WHERE id = ?", (folder_id,))
+        _record_tombstone(conn, "folders", folder_id)
     return {"ok": True, "id": folder_id, "moved_documents": count}
 
 
@@ -446,7 +613,8 @@ def set_document_folder(doc_id: str, folder_id: str | None) -> bool:
             if folder is None:
                 raise ValueError("文件夹不存在，可能已经被删除。")
         cur = conn.execute(
-            "UPDATE documents SET folder_id = ? WHERE id = ?", (cleaned, doc_id)
+            "UPDATE documents SET folder_id = ?, updated_at = ? WHERE id = ?",
+            (cleaned, now_iso(), doc_id),
         )
         return cur.rowcount > 0
 
@@ -633,6 +801,8 @@ def update_annotation(ann_id: str, *, note: Any = UNSET, color: Any = UNSET) -> 
 def delete_annotation(ann_id: str) -> bool:
     with connect() as conn:
         cur = conn.execute("DELETE FROM annotations WHERE id = ?", (ann_id,))
+        if cur.rowcount > 0:
+            _record_tombstone(conn, "annotations", ann_id)
         return cur.rowcount > 0
 
 
@@ -788,6 +958,8 @@ def list_questions(*, doc_id: str | None = None, qtype: str | None = None, searc
 def delete_question(question_id: str) -> bool:
     with connect() as conn:
         cur = conn.execute("DELETE FROM questions WHERE id = ?", (question_id,))
+        if cur.rowcount > 0:
+            _record_tombstone(conn, "questions", question_id)
         return cur.rowcount > 0
 
 
@@ -900,6 +1072,8 @@ def append_exchange(dialogue_id: str, user_content: str, assistant_content: str,
 def delete_dialogue(dialogue_id: str) -> bool:
     with connect() as conn:
         cur = conn.execute("DELETE FROM dialogues WHERE id = ?", (dialogue_id,))
+        if cur.rowcount > 0:
+            _record_tombstone(conn, "dialogues", dialogue_id)
         return cur.rowcount > 0
 
 
@@ -939,5 +1113,6 @@ def get_stats() -> dict:
             "dialogues": conn.execute("SELECT COUNT(*) FROM dialogues").fetchone()[0],
             "attempts": conn.execute("SELECT COUNT(*) FROM attempts").fetchone()[0],
             "correct_attempts": conn.execute("SELECT COUNT(*) FROM attempts WHERE correct = 1").fetchone()[0],
+            "notes": conn.execute("SELECT COUNT(*) FROM notes").fetchone()[0],
         }
     return totals

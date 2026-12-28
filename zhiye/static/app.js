@@ -27,6 +27,19 @@
     readerLayout: 'page',
     questionRequestSeq: 0,
     dialoguesLoaded: false,
+    sync: {
+      info: null
+    },
+    notes: {
+      items: [],
+      activeId: null,
+      loaded: false,
+      loading: false,
+      dirty: false,
+      changeSeq: 0,
+      saveTimer: null,
+      flushPromise: null
+    },
     readerRestoring: false,
     dialogueLoading: false,
     modalStack: [],
@@ -106,6 +119,9 @@
   var mindmapPan = null;
   var mindmapNodeSeq = 0;
   var mindmapGenerateSeq = 0;
+  var syncPollTimer = null;
+  var syncInfoSeq = 0;
+  var notesLoadSeq = 0;
 
   function byId(id) {
     return document.getElementById(id);
@@ -844,10 +860,14 @@
 
   function showView(view, options) {
     options = options || {};
-    var allowed = ['library', 'reader', 'questions', 'dialogues', 'settings', 'mindmap'];
+    var allowed = ['library', 'reader', 'questions', 'dialogues', 'notes', 'sync', 'settings', 'mindmap'];
     if (allowed.indexOf(view) === -1) view = 'library';
     if (view === 'reader' && !state.currentDoc) view = 'library';
     if (view === 'mindmap' && !state.mindmap.docId) view = 'library';
+    var leavingSync = state.view === 'sync' && view !== 'sync';
+    if (leavingSync) stopSyncPolling();
+    var leavingNotes = state.view === 'notes' && view !== 'notes';
+    if (leavingNotes) flushNotesSave().catch(function () {});
     if (state.view === 'reader' && view !== 'reader') {
       flushProgress();
       closeAnnotationPanel();
@@ -879,8 +899,11 @@
     if (view === 'library') renderLibrary();
     else if (view === 'questions') enterQuestions();
     else if (view === 'dialogues') enterDialogues();
+    else if (view === 'notes') enterNotes();
+    else if (view === 'sync') enterSync();
     else if (view === 'settings') renderSettingsForm();
     else if (view === 'mindmap') renderMindmap();
+    if (leavingSync) refreshSyncData();
     if (view !== 'reader' && options.scroll !== false) {
       window.scrollTo(0, 0);
     }
@@ -4456,6 +4479,715 @@
     }
   }
 
+  function notesActiveItem() {
+    var notes = state.notes;
+    for (var i = 0; i < notes.items.length; i++) {
+      if (String(notes.items[i].id) === String(notes.activeId)) return notes.items[i];
+    }
+    return null;
+  }
+
+  function setNotesSaveState(text, type) {
+    var el = byId('notes-save-state');
+    if (!el) return;
+    el.textContent = text || '';
+    el.className = 'notes-save-state' + (type ? ' ' + type : '');
+  }
+
+  function setNotesMessage(text, type) {
+    setFormMessage(byId('notes-message'), text, type);
+  }
+
+  function notesExcerpt(text) {
+    var clean = String(text || '').replace(/\s+/g, ' ').trim();
+    if (!clean) return '暂无内容';
+    return cpSlice(clean, 0, 96);
+  }
+
+  function renderNotesDocOptions(selectedId, activeItem) {
+    var select = byId('notes-doc');
+    if (!select) return;
+    var docs = Array.isArray(state.documents) ? state.documents : [];
+    var html = '<option value="">不关联资料</option>';
+    var seen = {};
+    docs.forEach(function (doc) {
+      if (!doc || !doc.id) return;
+      seen[String(doc.id)] = true;
+      html += '<option value="' + esc(doc.id) + '">' + esc(doc.title || '未命名资料') + '</option>';
+    });
+    if (selectedId && !seen[String(selectedId)]) {
+      var label = activeItem && activeItem.doc_title ? activeItem.doc_title : '已关联的资料';
+      html += '<option value="' + esc(selectedId) + '">' + esc(label) + '</option>';
+    }
+    select.innerHTML = html;
+    select.value = selectedId ? String(selectedId) : '';
+  }
+
+  function notesUpdateDocButton() {
+    var select = byId('notes-doc');
+    var btn = byId('notes-open-doc');
+    if (!btn) return;
+    var hasDoc = !!(select && select.value);
+    btn.hidden = !hasDoc;
+    btn.disabled = !hasDoc;
+  }
+
+  function renderNotesList() {
+    var notes = state.notes;
+    var list = byId('notes-list');
+    var count = byId('notes-count');
+    if (count) count.textContent = formatNumber(notes.items.length) + ' 条';
+    if (!list) return;
+    if (!notes.items.length) {
+      list.innerHTML = '<p class="notes-list-empty">还没有记事。点击“新建记事”开始写第一条。</p>';
+      return;
+    }
+    list.innerHTML = notes.items.map(function (item) {
+      var active = String(item.id) === String(notes.activeId);
+      var link = item.doc_id
+        ? '<span class="notes-item-link">' + icon('file') + '<span>' + esc(item.doc_title || '已关联的资料') + '</span></span>'
+        : '';
+      return '<button class="notes-item' + (active ? ' active' : '') + '" type="button" data-note-id="' + esc(item.id) + '"' + (active ? ' aria-current="true"' : '') + '>' +
+        '<span class="notes-item-top"><strong>' + esc(item.title || '未命名记事') + '</strong><time>' + esc(relTime(item.updated_at || item.created_at)) + '</time></span>' +
+        '<span class="notes-item-excerpt">' + esc(notesExcerpt(item.content)) + '</span>' +
+        link +
+      '</button>';
+    }).join('');
+  }
+
+  function renderNotesEditor() {
+    var notes = state.notes;
+    var item = notesActiveItem();
+    var empty = byId('notes-empty');
+    var form = byId('notes-form');
+    if (!empty || !form) return;
+    if (!item) {
+      empty.hidden = false;
+      form.hidden = true;
+      setNotesSaveState('', '');
+      var updatedEmpty = byId('notes-updated');
+      if (updatedEmpty) updatedEmpty.textContent = '';
+      var openEmpty = byId('notes-open-doc');
+      if (openEmpty) openEmpty.hidden = true;
+      renderNotesList();
+      return;
+    }
+    empty.hidden = true;
+    form.hidden = false;
+    var titleInput = byId('notes-title');
+    var contentInput = byId('notes-content');
+    if (titleInput) titleInput.value = item.title || '';
+    if (contentInput) contentInput.value = item.content || '';
+    renderNotesDocOptions(item.doc_id || '', item);
+    notesUpdateDocButton();
+    var updated = byId('notes-updated');
+    if (updated) updated.textContent = item.updated_at ? '最近编辑 ' + formatDateTime(item.updated_at) : '';
+    setNotesSaveState('已保存', '');
+    renderNotesList();
+  }
+
+  function notesApplyItems(items, options) {
+    options = options || {};
+    var notes = state.notes;
+    notes.items = items || [];
+    notes.loaded = true;
+    var activeExists = false;
+    for (var i = 0; i < notes.items.length; i++) {
+      if (String(notes.items[i].id) === String(notes.activeId)) {
+        activeExists = true;
+        break;
+      }
+    }
+    if (!activeExists) {
+      notes.activeId = null;
+      notes.dirty = false;
+    }
+    if (!notes.activeId && notes.items.length && options.selectFirst !== false) {
+      notes.activeId = notes.items[0].id;
+    }
+    if (state.view === 'notes' && !notes.dirty) renderNotesEditor();
+    else renderNotesList();
+  }
+
+  async function loadNotes(options) {
+    options = options || {};
+    var seq = ++notesLoadSeq;
+    state.notes.loading = true;
+    try {
+      var data = await api('/api/notes', { timeout: 20000 });
+      if (seq !== notesLoadSeq) return null;
+      var items = data && Array.isArray(data.notes) ? data.notes : [];
+      notesApplyItems(items, options);
+      return items;
+    } catch (err) {
+      if (seq !== notesLoadSeq) return null;
+      if (!options.silent) {
+        setNotesMessage(err && err.message ? err.message : '读取记事失败，请稍后重试。', 'error');
+      }
+      return null;
+    } finally {
+      if (seq === notesLoadSeq) state.notes.loading = false;
+    }
+  }
+
+  function scheduleNotesSave() {
+    var notes = state.notes;
+    if (!notes.activeId) return;
+    notes.dirty = true;
+    notes.changeSeq++;
+    setNotesSaveState('未保存', 'pending');
+    if (notes.saveTimer) window.clearTimeout(notes.saveTimer);
+    notes.saveTimer = window.setTimeout(function () {
+      notes.saveTimer = null;
+      flushNotesSave().catch(function () {});
+    }, 900);
+  }
+
+  async function flushNotesSave() {
+    var notes = state.notes;
+    if (notes.saveTimer) {
+      window.clearTimeout(notes.saveTimer);
+      notes.saveTimer = null;
+    }
+    if (notes.flushPromise) return notes.flushPromise;
+    if (!notes.dirty) return null;
+    notes.flushPromise = (async function () {
+      try {
+        while (notes.dirty) {
+          var item = notesActiveItem();
+          if (!item) {
+            notes.dirty = false;
+            break;
+          }
+          var titleInput = byId('notes-title');
+          var contentInput = byId('notes-content');
+          var docSelect = byId('notes-doc');
+          var payload = {
+            title: titleInput ? titleInput.value : '',
+            content: contentInput ? contentInput.value : '',
+            doc_id: docSelect && docSelect.value ? docSelect.value : null
+          };
+          var seq = notes.changeSeq;
+          var id = item.id;
+          setNotesSaveState('保存中…', '');
+          var result = await api('/api/notes/' + encodeURIComponent(id), {
+            method: 'PUT',
+            body: payload
+          });
+          var saved = result && result.note ? result.note : null;
+          var target = null;
+          for (var i = 0; i < notes.items.length; i++) {
+            if (String(notes.items[i].id) === String(id)) target = notes.items[i];
+          }
+          if (saved && target) {
+            ['title', 'content', 'doc_id', 'doc_title', 'created_at', 'updated_at'].forEach(function (key) {
+              if (saved[key] !== undefined) target[key] = saved[key];
+            });
+          }
+          if (notes.changeSeq === seq) notes.dirty = false;
+          if (String(notes.activeId) === String(id)) {
+            if (saved && saved.updated_at) {
+              var updatedEl = byId('notes-updated');
+              if (updatedEl) updatedEl.textContent = '最近编辑 ' + formatDateTime(saved.updated_at);
+            }
+            setNotesSaveState(notes.changeSeq === seq ? '已保存' : '未保存', notes.changeSeq === seq ? '' : 'pending');
+          }
+          renderNotesList();
+          if (notes.changeSeq !== seq) notes.dirty = true;
+        }
+      } catch (err) {
+        if (state.view === 'notes') setNotesSaveState('保存失败，请重试', 'error');
+        throw err;
+      } finally {
+        notes.flushPromise = null;
+      }
+    })();
+    return notes.flushPromise;
+  }
+
+  function saveNotesNow() {
+    var btn = byId('notes-save');
+    setBusy(btn, true, '保存中…');
+    return flushNotesSave().then(function () {
+      toast('记事已保存', 'success');
+      return true;
+    }).catch(function (err) {
+      toast(err && err.message ? err.message : '保存记事失败。', 'error');
+      return false;
+    }).finally(function () {
+      setBusy(btn, false);
+    });
+  }
+
+  function selectNote(id) {
+    var notes = state.notes;
+    if (!id || String(id) === String(notes.activeId)) return Promise.resolve();
+    return flushNotesSave().then(function () {
+      if (String(notes.activeId) === String(id)) return;
+      notes.activeId = id;
+      notes.dirty = false;
+      notes.changeSeq++;
+      renderNotesEditor();
+    }, function () {
+      return null;
+    });
+  }
+
+  async function createNote() {
+    try {
+      await flushNotesSave();
+    } catch (err) {
+      return;
+    }
+    var buttons = [byId('notes-new'), byId('notes-empty-new')];
+    buttons.forEach(function (btn) { setBusy(btn, true, '新建中…'); });
+    try {
+      var result = await api('/api/notes', {
+        method: 'POST',
+        body: { title: '', content: '', doc_id: null }
+      });
+      var note = result && result.note ? result.note : null;
+      if (!note) throw new Error('没有返回新建的记事。');
+      state.notes.items.unshift(note);
+      state.notes.activeId = note.id;
+      state.notes.dirty = false;
+      state.notes.changeSeq++;
+      renderNotesEditor();
+      var title = byId('notes-title');
+      if (title) {
+        try { title.focus(); } catch (e) {}
+      }
+      setNotesMessage('', 'info');
+    } catch (err) {
+      setNotesMessage(err && err.message ? err.message : '新建记事失败。', 'error');
+    } finally {
+      buttons.forEach(function (btn) { setBusy(btn, false); });
+    }
+  }
+
+  async function deleteActiveNote() {
+    var item = notesActiveItem();
+    if (!item) return;
+    var ok = await confirmDialog({
+      title: '删除这条记事？',
+      message: '删除后，这条记事会从本机和之后同步的设备中移除。',
+      confirmText: '删除',
+      danger: true
+    });
+    if (!ok) return;
+    try {
+      await flushNotesSave();
+    } catch (err) {}
+    var btn = byId('notes-delete');
+    setBusy(btn, true, '删除中…');
+    try {
+      await api('/api/notes/' + encodeURIComponent(item.id), { method: 'DELETE' });
+      state.notes.items = state.notes.items.filter(function (note) {
+        return String(note.id) !== String(item.id);
+      });
+      state.notes.activeId = state.notes.items.length ? state.notes.items[0].id : null;
+      state.notes.dirty = false;
+      state.notes.changeSeq++;
+      renderNotesEditor();
+      setNotesMessage('记事已删除。', 'success');
+    } catch (err) {
+      setNotesMessage(err && err.message ? err.message : '删除记事失败。', 'error');
+    } finally {
+      setBusy(btn, false);
+    }
+  }
+
+  function openActiveNoteDocument() {
+    var select = byId('notes-doc');
+    var docId = select ? select.value : '';
+    if (!docId) {
+      toast('这条记事还没有关联资料。', 'info');
+      return;
+    }
+    flushNotesSave().then(function () {
+      setNotesMessage('', 'info');
+      openDocument(docId);
+    }).catch(function (err) {
+      setNotesMessage(err && err.message ? err.message : '保存记事失败，暂时无法打开资料。', 'error');
+    });
+  }
+
+  function enterNotes() {
+    setNotesMessage('', 'info');
+    flushNotesSave().then(function () {
+      return loadNotes();
+    }).catch(function (err) {
+      setNotesMessage(err && err.message ? err.message : '保存记事失败，请稍后重试。', 'error');
+    });
+  }
+
+  function bindNotesEvents() {
+    var newBtn = byId('notes-new');
+    if (newBtn) newBtn.addEventListener('click', createNote);
+    var emptyNew = byId('notes-empty-new');
+    if (emptyNew) emptyNew.addEventListener('click', createNote);
+    var form = byId('notes-form');
+    if (form) {
+      form.noValidate = true;
+      form.addEventListener('submit', function (e) {
+        e.preventDefault();
+        saveNotesNow();
+      });
+      var title = byId('notes-title');
+      if (title) title.addEventListener('input', scheduleNotesSave);
+      var content = byId('notes-content');
+      if (content) content.addEventListener('input', scheduleNotesSave);
+      var docSelect = byId('notes-doc');
+      if (docSelect) {
+        docSelect.addEventListener('change', function () {
+          notesUpdateDocButton();
+          scheduleNotesSave();
+        });
+      }
+      form.addEventListener('keydown', function (e) {
+        if ((e.ctrlKey || e.metaKey) && (e.key === 's' || e.key === 'S')) {
+          e.preventDefault();
+          saveNotesNow();
+        }
+      });
+    }
+    var list = byId('notes-list');
+    if (list) {
+      list.addEventListener('click', function (e) {
+        var btn = e.target && e.target.closest ? e.target.closest('[data-note-id]') : null;
+        if (!btn) return;
+        selectNote(btn.getAttribute('data-note-id') || '');
+      });
+    }
+    var deleteBtn = byId('notes-delete');
+    if (deleteBtn) deleteBtn.addEventListener('click', deleteActiveNote);
+    var openBtn = byId('notes-open-doc');
+    if (openBtn) openBtn.addEventListener('click', openActiveNoteDocument);
+    ['notes-title', 'notes-content', 'notes-doc'].forEach(function (id) {
+      var el = byId(id);
+      if (!el) return;
+      el.addEventListener('blur', function () {
+        if (state.notes.dirty) flushNotesSave().catch(function () {});
+      });
+    });
+    document.addEventListener('visibilitychange', function () {
+      if (document.visibilityState === 'hidden' && state.view === 'notes') {
+        flushNotesSave().catch(function () {});
+      }
+    });
+    window.addEventListener('pagehide', function () {
+      if (state.view === 'notes') flushNotesSave().catch(function () {});
+    });
+  }
+
+  function renderSyncLast(last) {
+    if (!last || !last.at) {
+      return '<p class="sync-placeholder">还没有同步记录。</p>';
+    }
+    var peer = last.peer && last.peer.name ? last.peer.name : '另一台设备';
+    var role = last.role === 'host' ? '另一台设备同步到本机' : '本机同步到另一台设备';
+    var meta = [];
+    var when = formatDateTime(last.at);
+    if (when) meta.push(when);
+    if (last.role === 'client') {
+      meta.push('上传 ' + Number(last.files_uploaded || 0) + ' 个文件');
+      meta.push('下载 ' + Number(last.files_downloaded || 0) + ' 个文件');
+    }
+    return '<div class="sync-last-main"><strong>' + esc(peer) + '</strong><span>' + esc(role) + '</span></div>' +
+      (meta.length ? '<div class="sync-last-meta">' + meta.map(function (item) { return '<span>' + esc(item) + '</span>'; }).join('') + '</div>' : '');
+  }
+
+  function renderSyncInfo(info) {
+    info = info || {};
+    state.sync.info = info;
+    var host = info.host || {};
+    var running = !!host.running;
+    var device = info.device || {};
+    var nameEl = byId('sync-device-name');
+    if (nameEl) nameEl.textContent = device.name || '本机';
+    var stateEl = byId('sync-host-state');
+    if (stateEl) {
+      stateEl.textContent = running ? '运行中' : '未开启';
+      stateEl.classList.toggle('is-on', running);
+    }
+    var toggle = byId('sync-host-toggle');
+    if (toggle) {
+      toggle.innerHTML = icon(running ? 'x' : 'sync') + '<span>' + (running ? '停止同步中心' : '开启同步中心') + '</span>';
+      toggle.classList.toggle('primary', !running);
+      toggle.classList.toggle('danger-ghost', running);
+      toggle.setAttribute('aria-label', running ? '停止同步中心' : '开启同步中心');
+    }
+    var codeEl = byId('sync-code-value');
+    if (codeEl) codeEl.textContent = host.code || '--------';
+    var listEl = byId('sync-address-list');
+    if (listEl) {
+      var urls = Array.isArray(host.urls) ? host.urls.filter(function (url) { return !!url; }) : [];
+      if (!running) {
+        listEl.innerHTML = '<p class="sync-placeholder">开启同步中心后显示可用地址</p>';
+      } else if (!urls.length) {
+        listEl.innerHTML = '<p class="sync-placeholder">未找到局域网地址，请确认本机已连接 Wi-Fi。</p>';
+      } else {
+        listEl.innerHTML = urls.map(function (url) {
+          return '<div class="sync-address-row"><code>' + esc(url) + '</code><button class="btn small ghost sync-copy-address" type="button" data-copy-url="' + esc(url) + '">复制</button></div>';
+        }).join('');
+      }
+    }
+    var stats = info.stats || {};
+    var setStat = function (id, value) {
+      var el = byId(id);
+      if (el) el.textContent = formatNumber(value || 0);
+    };
+    setStat('sync-stat-docs', stats.documents);
+    setStat('sync-stat-annotations', stats.annotations);
+    setStat('sync-stat-mindmaps', stats.mindmaps);
+    setStat('sync-stat-questions', stats.questions);
+    setStat('sync-stat-notes', stats.notes);
+    var lastEl = byId('sync-last-sync');
+    if (lastEl) lastEl.innerHTML = renderSyncLast(info.last_sync);
+    var copyCodeBtn = byId('sync-copy-code');
+    if (copyCodeBtn) copyCodeBtn.disabled = !host.code;
+  }
+
+  function loadSyncInfo(options) {
+    options = options || {};
+    var seq = ++syncInfoSeq;
+    return api('/api/sync/info', { timeout: 20000 }).then(function (info) {
+      if (seq !== syncInfoSeq) return info;
+      var previousAt = state.sync.info && state.sync.info.last_sync ? state.sync.info.last_sync.at : '';
+      renderSyncInfo(info);
+      var nextAt = info && info.last_sync ? info.last_sync.at : '';
+      if (options.fromPoll && nextAt && nextAt !== previousAt) {
+        refreshSyncData();
+        if (info.last_sync.role === 'host') {
+          var peerName = info.last_sync.peer && info.last_sync.peer.name ? info.last_sync.peer.name : '另一台设备';
+          setFormMessage(byId('sync-message'), '已接收来自“' + peerName + '”的同步，数据已刷新。', 'success');
+        }
+      }
+      return info;
+    }).catch(function (err) {
+      if (seq !== syncInfoSeq) return null;
+      if (!options.silent) {
+        setFormMessage(byId('sync-message'), err && err.message ? err.message : '读取同步状态失败。', 'error');
+      }
+      return null;
+    });
+  }
+
+  function startSyncPolling() {
+    stopSyncPolling();
+    syncPollTimer = window.setInterval(function () {
+      if (state.view !== 'sync') return;
+      loadSyncInfo({ silent: true, fromPoll: true });
+    }, 4000);
+  }
+
+  function stopSyncPolling() {
+    if (syncPollTimer) {
+      window.clearInterval(syncPollTimer);
+      syncPollTimer = null;
+    }
+  }
+
+  function refreshSyncData() {
+    return Promise.all([
+      api('/api/documents'),
+      api('/api/folders'),
+      api('/api/stats'),
+      api('/api/notes')
+    ]).then(function (results) {
+      state.documents = results[0] && Array.isArray(results[0].documents) ? results[0].documents : [];
+      state.folders = results[1] && Array.isArray(results[1].folders) ? results[1].folders : [];
+      state.stats = results[2] || {};
+      var noteItems = results[3] && Array.isArray(results[3].notes) ? results[3].notes : [];
+      notesApplyItems(noteItems);
+      if (state.folderFilter && state.folderFilter !== '__unfiled__' && !folderById(state.folderFilter)) {
+        state.folderFilter = '';
+      }
+      if (state.questionFilter && state.questionFilter.doc_id) {
+        var filterDocExists = state.documents.some(function (doc) {
+          return String(doc.id) === String(state.questionFilter.doc_id);
+        });
+        if (!filterDocExists) state.questionFilter.doc_id = '';
+      }
+      if (state.currentDoc) {
+        var current = state.documents.filter(function (doc) {
+          return doc.id === state.currentDoc.id;
+        })[0];
+        if (!current) {
+          state.currentDoc = null;
+          state.annotations = [];
+        } else {
+          ['last_opened_at', 'annotation_count', 'question_count', 'title', 'folder_id', 'progress', 'furthest_progress'].forEach(function (key) {
+            if (current[key] !== undefined) state.currentDoc[key] = current[key];
+          });
+        }
+      }
+      renderStats();
+      if (state.view === 'library') renderLibrary();
+      return results;
+    }).catch(function (err) {
+      console.warn('刷新同步后的本机数据失败', err);
+      return null;
+    });
+  }
+
+  function enterSync() {
+    if (state.sync.info) renderSyncInfo(state.sync.info);
+    setFormMessage(byId('sync-message'), '', 'info');
+    loadSyncInfo();
+    refreshSyncData();
+    startSyncPolling();
+  }
+
+  function refreshSyncView() {
+    var btn = byId('sync-refresh-info');
+    setFormMessage(byId('sync-message'), '', 'info');
+    setBusy(btn, true, '刷新中…');
+    return Promise.all([loadSyncInfo(), refreshSyncData()]).then(function (results) {
+      if (results[0]) toast('同步状态已刷新', 'success');
+      return results[0];
+    }).finally(function () {
+      setBusy(btn, false);
+    });
+  }
+
+  function toggleSyncHost() {
+    var host = state.sync.info && state.sync.info.host ? state.sync.info.host : {};
+    var running = !!host.running;
+    var btn = byId('sync-host-toggle');
+    var request = running ? { method: 'POST' } : { method: 'POST', body: {} };
+    setFormMessage(byId('sync-message'), '', 'info');
+    setBusy(btn, true, running ? '正在停止…' : '正在开启…');
+    api(running ? '/api/sync/host/stop' : '/api/sync/host/start', request).then(function () {
+      return loadSyncInfo();
+    }).then(function (info) {
+      if (!info) return;
+      if (info.host && info.host.running) {
+        setFormMessage(byId('sync-message'), '同步中心已开启。请把地址和配对码填到另一台设备；另一台设备完成同步后，本页会自动刷新。', 'success');
+      } else if (running) {
+        setFormMessage(byId('sync-message'), '同步中心已停止。', 'success');
+      }
+    }).catch(function (err) {
+      setFormMessage(byId('sync-message'), err && err.message ? err.message : '操作同步中心失败。', 'error');
+    }).finally(function () {
+      setBusy(btn, false);
+      if (state.sync.info) renderSyncInfo(state.sync.info);
+    });
+  }
+
+  function refreshSyncCode() {
+    confirmDialog({
+      title: '刷新配对码？',
+      message: '刷新后，旧配对码会立即失效。已经在另一台设备上填写旧码时，需要更新为新的配对码才能同步。',
+      confirmText: '刷新配对码'
+    }).then(function (ok) {
+      if (!ok) return;
+      var btn = byId('sync-refresh-code');
+      setFormMessage(byId('sync-message'), '', 'info');
+      setBusy(btn, true, '刷新中…');
+      return api('/api/sync/host/refresh', { method: 'POST' }).then(function () {
+        return loadSyncInfo();
+      }).then(function (info) {
+        if (info) setFormMessage(byId('sync-message'), '配对码已刷新，旧配对码已失效。', 'success');
+      }).catch(function (err) {
+        setFormMessage(byId('sync-message'), err && err.message ? err.message : '刷新配对码失败。', 'error');
+      }).finally(function () {
+        setBusy(btn, false);
+      });
+    });
+  }
+
+  function copySyncCode() {
+    var el = byId('sync-code-value');
+    var code = el ? el.textContent.trim() : '';
+    if (!code || code === '--------') {
+      toast('还没有可复制的配对码。', 'info');
+      return;
+    }
+    copyText(code).then(function () {
+      toast('配对码已复制', 'success');
+    }).catch(function (err) {
+      toast(err && err.message ? err.message : '复制失败，请手动选择配对码。', 'error');
+    });
+  }
+
+  function copySyncAddress(text) {
+    if (!text) return;
+    copyText(text).then(function () {
+      toast('地址已复制', 'success');
+    }).catch(function (err) {
+      toast(err && err.message ? err.message : '复制失败，请手动选择地址。', 'error');
+    });
+  }
+
+  function submitSync() {
+    var urlInput = byId('sync-url');
+    var codeInput = byId('sync-code');
+    var url = urlInput ? urlInput.value.trim() : '';
+    var code = codeInput ? codeInput.value.trim() : '';
+    var message = byId('sync-message');
+    if (!url) {
+      setFormMessage(message, '请填写另一台设备的同步中心地址。', 'error');
+      if (urlInput) urlInput.focus();
+      return;
+    }
+    if (!code) {
+      setFormMessage(message, '请填写另一台设备显示的 8 位配对码。', 'error');
+      if (codeInput) codeInput.focus();
+      return;
+    }
+    var btn = byId('sync-connect-btn');
+    setBusy(btn, true, '正在同步…');
+    setFormMessage(message, '正在与另一台设备同步，请保持两台设备都开启知页……', 'info');
+    api('/api/sync/connect', {
+      method: 'POST',
+      body: { url: url, code: code },
+      timeout: 600000
+    }).then(function (result) {
+      var summary = result && result.summary ? result.summary : {};
+      var peer = result && result.peer && result.peer.name ? result.peer.name : '另一台设备';
+      var text = '已与“' + peer + '”完成同步：资料 ' + Number(summary.documents || 0) + ' 份，批注 ' + Number(summary.annotations || 0) + ' 条，导图 ' + Number(summary.mindmaps || 0) + ' 张，题目 ' + Number(summary.questions || 0) + ' 道，记事 ' + Number(summary.notes || 0) + ' 条。';
+      if (Number(summary.files_uploaded || 0) || Number(summary.files_downloaded || 0)) {
+        text += '文件上传 ' + Number(summary.files_uploaded || 0) + ' 个，下载 ' + Number(summary.files_downloaded || 0) + ' 个。';
+      }
+      setFormMessage(message, text, 'success');
+      toast('双端同步完成', 'success');
+      loadSyncInfo({ silent: true });
+      refreshSyncData();
+    }).catch(function (err) {
+      setFormMessage(message, err && err.message ? err.message : '同步失败，请检查地址、配对码和 Wi-Fi 连接。', 'error');
+    }).finally(function () {
+      setBusy(btn, false);
+    });
+  }
+
+  function bindSyncEvents() {
+    var form = byId('sync-connect-form');
+    if (form) {
+      form.noValidate = true;
+      form.addEventListener('submit', function (e) {
+        e.preventDefault();
+        submitSync();
+      });
+    }
+    var toggle = byId('sync-host-toggle');
+    if (toggle) toggle.addEventListener('click', toggleSyncHost);
+    var refreshCode = byId('sync-refresh-code');
+    if (refreshCode) refreshCode.addEventListener('click', refreshSyncCode);
+    var copyCode = byId('sync-copy-code');
+    if (copyCode) copyCode.addEventListener('click', copySyncCode);
+    var refreshInfo = byId('sync-refresh-info');
+    if (refreshInfo) refreshInfo.addEventListener('click', refreshSyncView);
+    var addressList = byId('sync-address-list');
+    if (addressList) {
+      addressList.addEventListener('click', function (e) {
+        var btn = e.target && e.target.closest ? e.target.closest('[data-copy-url]') : null;
+        if (!btn) return;
+        copySyncAddress(btn.getAttribute('data-copy-url') || '');
+      });
+    }
+  }
+
   var INK_STROKE_COLORS = {
     ink: '#2e2b24',
     red: '#c14a35',
@@ -6348,6 +7080,8 @@
       bindMindmapEvents();
       bindQuestionEvents();
       bindDialogueEvents();
+      bindNotesEvents();
+      bindSyncEvents();
       bindSettingsEvents();
       bindGlobalEvents();
       applyReaderFont();

@@ -17,7 +17,7 @@
       } catch (e) {}
     })();
   </script>
-  <link rel="stylesheet" href="/static/styles.css?v=1.1.1">
+  <link rel="stylesheet" href="/static/styles.css?v=1.2.0">
 </head>
 <body>
   <svg xmlns="http://www.w3.org/2000/svg" class="icon-sprite" aria-hidden="true">
@@ -51,6 +51,9 @@
     <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
     <symbol id="i-pages" viewBox="0 0 24 24"><rect x="3" y="5" width="14" height="16" rx="2"/><path d="M7 5V3h12a2 2 0 0 1 2 2v14h-2M3 10h14M3 15h14"/></symbol>
     <symbol id="i-mindmap" viewBox="0 0 24 24"><rect x="2" y="9" width="6" height="6" rx="1.5"/><rect x="16" y="3" width="6" height="6" rx="1.5"/><rect x="16" y="15" width="6" height="6" rx="1.5"/><path d="M8 12h4a2 2 0 0 0 2-2V6h2M12 12a2 2 0 0 1 2 2v4h2"/></symbol>
+    <symbol id="i-sync" viewBox="0 0 24 24"><path d="M4 7h13M14 4l3 3-3 3M20 17H7M10 14l-3 3 3 3"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 12a8 8 0 0 0-14.9-3"/><path d="M4 4v5h5"/><path d="M4 12a8 8 0 0 0 14.9 3"/><path d="M20 20v-5h-5"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></symbol>
   </svg>
 
   <div class="app-shell">
@@ -68,6 +71,12 @@
         </button>
         <button class="nav-item" data-view="dialogues" type="button">
           <svg class="icon" aria-hidden="true"><use href="#i-chat"></use></svg><span>情景对话</span>
+        </button>
+        <button class="nav-item" data-view="notes" type="button">
+          <svg class="icon" aria-hidden="true"><use href="#i-note"></use></svg><span>记事本</span>
+        </button>
+        <button class="nav-item" data-view="sync" type="button">
+          <svg class="icon" aria-hidden="true"><use href="#i-sync"></use></svg><span>双端同步</span>
         </button>
         <button class="nav-item" data-view="settings" type="button">
           <svg class="icon" aria-hidden="true"><use href="#i-settings"></use></svg><span>AI 设置</span><i class="nav-dot" id="nav-ai-dot"></i>
@@ -363,6 +372,183 @@
           </div>
         </section>
 
+        <!-- 记事本 -->
+        <section id="view-notes" class="view" aria-label="记事本">
+          <div class="page-head">
+            <div>
+              <p class="eyebrow">NOTES</p>
+              <h1>记事本</h1>
+              <p class="lead">随手记下想法、摘要和待办；可以关联一份资料，也可以独立记录。</p>
+            </div>
+            <button class="btn primary" id="notes-new" type="button"><svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg>新建记事</button>
+          </div>
+
+          <div class="form-message" id="notes-message" role="status" hidden></div>
+
+          <div class="notes-layout">
+            <aside class="notes-panel" aria-label="记事列表">
+              <div class="notes-panel-head">
+                <div>
+                  <p class="eyebrow">ALL NOTES</p>
+                  <h2>全部记事</h2>
+                </div>
+                <span class="notes-count" id="notes-count">0 条</span>
+              </div>
+              <div class="notes-list" id="notes-list">
+                <p class="notes-list-empty">还没有记事。</p>
+              </div>
+            </aside>
+
+            <section class="notes-editor-card" aria-label="记事内容">
+              <div class="notes-empty" id="notes-empty">
+                <span class="notes-empty-icon"><svg class="icon" aria-hidden="true"><use href="#i-note"></use></svg></span>
+                <strong>还没有选中记事</strong>
+                <p>新建一条记事，或从左侧选择一条开始编辑。</p>
+                <button class="btn primary" id="notes-empty-new" type="button">新建记事</button>
+              </div>
+              <form class="notes-form" id="notes-form" autocomplete="off" hidden>
+                <div class="notes-form-head">
+                  <div class="notes-form-meta">
+                    <span class="eyebrow">EDITOR</span>
+                    <span class="notes-updated" id="notes-updated"></span>
+                  </div>
+                  <div class="notes-form-actions">
+                    <button class="btn ghost" id="notes-open-doc" type="button" hidden><svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg>打开资料</button>
+                    <button class="btn danger-ghost" id="notes-delete" type="button"><svg class="icon" aria-hidden="true"><use href="#i-trash"></use></svg>删除</button>
+                  </div>
+                </div>
+                <div class="notes-field">
+                  <label for="notes-title">标题</label>
+                  <input class="notes-title-input" id="notes-title" type="text" placeholder="记事标题" maxlength="200" aria-label="记事标题">
+                </div>
+                <div class="notes-field notes-field-link">
+                  <label for="notes-doc">关联资料（可选）</label>
+                  <select id="notes-doc"></select>
+                  <p class="field-hint">不关联也可以单独保存；资料删除后，记事仍会保留。</p>
+                </div>
+                <div class="notes-field notes-field-content">
+                  <label for="notes-content">内容</label>
+                  <textarea class="notes-content-input" id="notes-content" rows="14" placeholder="写下想法、摘要、待办…" maxlength="50000"></textarea>
+                </div>
+                <div class="notes-form-foot">
+                  <span class="notes-save-state" id="notes-save-state">已保存</span>
+                  <button class="btn primary" id="notes-save" type="submit"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>保存</button>
+                </div>
+              </form>
+            </section>
+          </div>
+          <p class="notes-footnote">记事会在双端同步时与资料、批注、题目、对话和导图一起合并；关联的资料被删除后，记事仍会保留为独立记事。AI 设置和 API Key 不会同步。</p>
+        </section>
+
+        <!-- 双端同步 -->
+        <section id="view-sync" class="view" aria-label="双端同步">
+          <div class="page-head">
+            <div>
+              <p class="eyebrow">LAN SYNC</p>
+              <h1>双端同步</h1>
+              <p class="lead">在同一个 Wi-Fi 下，把资料、批注、题目、对话、记事和导图在电脑和手机之间双向合并。</p>
+            </div>
+            <button class="btn" id="sync-refresh-info" type="button"><svg class="icon" aria-hidden="true"><use href="#i-refresh"></use></svg>刷新状态</button>
+          </div>
+
+          <div class="sync-notice">
+            <span class="sync-notice-icon"><svg class="icon" aria-hidden="true"><use href="#i-info"></use></svg></span>
+            <div>
+              <strong>只在同一局域网内同步</strong>
+              <p>两台设备都要打开知页、连接同一个 Wi-Fi，并使用支持双端同步的新版本。一边开启同步中心，另一边填写地址和配对码即可开始；关闭应用后同步中心会停止。同步通过局域网连接传输，不经过云端，但内容为明文 HTTP，请只在可信的 Wi-Fi 下使用；AI 设置和 API Key 也不会同步。</p>
+            </div>
+          </div>
+          <div class="form-message sync-message" id="sync-message" role="status" hidden></div>
+
+          <div class="sync-grid">
+            <section class="sync-card" aria-labelledby="sync-host-title">
+              <div class="sync-card-head">
+                <div>
+                  <p class="eyebrow">THIS DEVICE</p>
+                  <h2 id="sync-host-title">本机同步中心</h2>
+                </div>
+                <span class="sync-state" id="sync-host-state">未开启</span>
+              </div>
+              <p class="sync-device-line">当前设备：<strong id="sync-device-name">…</strong></p>
+              <div class="sync-code-box">
+                <div class="sync-code-copy">
+                  <span class="sync-code-label">配对码</span>
+                  <strong class="sync-code-value" id="sync-code-value">--------</strong>
+                </div>
+                <div class="sync-code-actions">
+                  <button class="btn small" id="sync-copy-code" type="button">复制配对码</button>
+                  <button class="btn small ghost" id="sync-refresh-code" type="button">刷新配对码</button>
+                </div>
+              </div>
+              <div class="sync-address-section">
+                <p class="sync-section-label">对方填写这个地址</p>
+                <div class="sync-address-list" id="sync-address-list">
+                  <p class="sync-placeholder">开启同步中心后显示可用地址</p>
+                </div>
+                <p class="field-hint">如果有多条地址，请选择与另一台设备处在同一个 Wi-Fi 下的那一条。</p>
+              </div>
+              <div class="sync-host-actions">
+                <button class="btn primary" id="sync-host-toggle" type="button"><svg class="icon" aria-hidden="true"><use href="#i-sync"></use></svg>开启同步中心</button>
+              </div>
+              <p class="field-hint">手机和电脑需要连接同一个 Wi-Fi。配对码只用于这两台设备之间的同步，刷新后旧码立即失效。</p>
+            </section>
+
+            <section class="sync-card" aria-labelledby="sync-connect-title">
+              <div class="sync-card-head">
+                <div>
+                  <p class="eyebrow">CONNECT</p>
+                  <h2 id="sync-connect-title">连接另一台设备</h2>
+                </div>
+              </div>
+              <form class="sync-form" id="sync-connect-form" autocomplete="off">
+                <div class="field">
+                  <label for="sync-url">对方同步中心地址</label>
+                  <input id="sync-url" type="text" placeholder="192.168.1.20:23862" maxlength="500" spellcheck="false" autocomplete="off">
+                  <p class="field-hint">填写另一台设备同步中心页面显示的地址。</p>
+                </div>
+                <div class="field">
+                  <label for="sync-code">配对码</label>
+                  <input id="sync-code" type="text" placeholder="XXXX-XXXX" maxlength="32" spellcheck="false" autocomplete="off">
+                </div>
+                <div class="sync-form-actions">
+                  <button class="btn primary" id="sync-connect-btn" type="submit"><svg class="icon" aria-hidden="true"><use href="#i-sync"></use></svg>开始同步</button>
+                </div>
+              </form>
+              <p class="field-hint">每次点击只同步一次，不会在后台自动上传。同步完成后，本页会刷新本机数据。</p>
+            </section>
+          </div>
+
+          <div class="sync-grid sync-grid-lower">
+            <section class="sync-card" aria-labelledby="sync-stats-title">
+              <div class="sync-card-head">
+                <div>
+                  <p class="eyebrow">ON THIS DEVICE</p>
+                  <h2 id="sync-stats-title">本机数据</h2>
+                </div>
+              </div>
+              <div class="sync-stats">
+                <div><strong id="sync-stat-docs">0</strong><span>资料</span></div>
+                <div><strong id="sync-stat-annotations">0</strong><span>批注</span></div>
+                <div><strong id="sync-stat-mindmaps">0</strong><span>导图</span></div>
+                <div><strong id="sync-stat-questions">0</strong><span>题目</span></div>
+                <div><strong id="sync-stat-notes">0</strong><span>记事</span></div>
+              </div>
+            </section>
+            <section class="sync-card" aria-labelledby="sync-last-title">
+              <div class="sync-card-head">
+                <div>
+                  <p class="eyebrow">LAST SYNC</p>
+                  <h2 id="sync-last-title">最近一次同步</h2>
+                </div>
+              </div>
+              <div class="sync-last" id="sync-last-sync">
+                <p class="sync-placeholder">还没有同步记录。</p>
+              </div>
+              <p class="field-hint">同步会按记录的新旧合并；删除操作也会同步，已删除的资料不会因为同步而回来。</p>
+            </section>
+          </div>
+        </section>
+
         <!-- AI 设置 -->
         <section id="view-settings" class="view" aria-label="AI 设置">
           <div class="page-head">
@@ -515,6 +701,6 @@
   </div>
 
   <noscript><div class="noscript-note">知页需要启用 JavaScript 才能运行。请在浏览器设置中允许 JavaScript 后刷新页面。</div></noscript>
-  <script src="/static/app.js?v=1.1.1"></script>
+  <script src="/static/app.js?v=1.2.0"></script>
 </body>
 </html>
