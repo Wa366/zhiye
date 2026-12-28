@@ -215,7 +215,7 @@ public class MainActivity extends Activity {
                         return;
                     }
                     configureCookies(port, token);
-                    webView.loadUrl("http://" + LOCAL_HOST + ":" + port + "/");
+                    webView.loadUrl(versionedIndexUrl(port));
                 });
             } catch (Throwable error) {
                 Log.e(TAG, "Backend startup failed", error);
@@ -231,6 +231,17 @@ public class MainActivity extends Activity {
                 starting = false;
             }
         });
+    }
+
+    private String versionedIndexUrl(int port) {
+        String version = "";
+        try {
+            version = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (Exception ignored) {
+            // 版本名读取失败时仍返回无参数地址，不影响主页面加载。
+        }
+        version = version == null ? "" : Uri.encode(version);
+        return "http://" + LOCAL_HOST + ":" + port + "/" + (version.isEmpty() ? "" : "?v=" + version);
     }
 
     private void configureCookies(int port, String token) {

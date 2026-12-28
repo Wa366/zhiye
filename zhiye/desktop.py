@@ -88,6 +88,11 @@ def url_for(host: str, port: int) -> str:
     return "http://{0}:{1}".format(_url_host(host), int(port))
 
 
+def browser_url(url: str) -> str:
+    """给浏览器地址带上版本参数，避免升级后继续使用上一次缓存的旧界面。"""
+    return (url or "").rstrip("/") + "/?v=" + APP_VERSION
+
+
 def _log_path() -> Path:
     return logs_dir() / "zhiye.log"
 
@@ -713,7 +718,7 @@ class DesktopUI:
         self.root.after(1000, self._watch_server)
 
     def _launch_browser_silently(self) -> None:
-        if not _open_url_in_browser(self.runner.url):
+        if not _open_url_in_browser(browser_url(self.runner.url)):
             log("自动打开浏览器失败，请在窗口中复制地址后手动打开。")
 
     def _watch_server(self) -> None:
@@ -743,7 +748,7 @@ class DesktopUI:
     def open_browser(self) -> None:
         if not self.ready or self.closing:
             return
-        if not _open_url_in_browser(self.runner.url):
+        if not _open_url_in_browser(browser_url(self.runner.url)):
             self.messagebox.showinfo(
                 APP_NAME,
                 "无法自动打开浏览器，请点击“复制地址”，再粘贴到浏览器地址栏。",
@@ -878,7 +883,7 @@ def main(argv=None) -> int:
     if existing:
         log("已有知页实例在运行：" + existing)
         if not no_browser:
-            _open_url_in_browser(existing)
+            _open_url_in_browser(browser_url(existing))
         return 0
 
     host = args.host or DEFAULT_HOST
@@ -888,7 +893,7 @@ def main(argv=None) -> int:
             url = url_for(host, port)
             log("检测到端口上已有知页实例：" + url)
             if not no_browser:
-                _open_url_in_browser(url)
+                _open_url_in_browser(browser_url(url))
             return 0
         alternate = _find_next_port(host, port + 1)
         if alternate is None:

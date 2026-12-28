@@ -69,6 +69,12 @@ def test_url_for_wildcard_hosts():
     assert desktop.url_for("::", 8000) == "http://[::1]:8000"
 
 
+def test_browser_url_appends_the_app_version():
+    expected = "http://127.0.0.1:8000/?v=" + config.APP_VERSION
+    assert desktop.browser_url("http://127.0.0.1:8000") == expected
+    assert desktop.browser_url("http://127.0.0.1:8000/") == expected
+
+
 def test_icon_asset_is_available():
     path = desktop._asset_path("zhiye.ico")
     assert path is not None

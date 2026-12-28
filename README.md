@@ -41,7 +41,7 @@
 
 ### 安装版（Windows，推荐，不需要安装 Python）
 
-1. 双击 **dist\知页-1.1.0-安装包.exe**。
+1. 双击 **dist\知页-1.1.1-安装包.exe**。
 2. 按向导完成安装。安装程序按当前用户安装，默认安装到 %LOCALAPPDATA%\Programs\Zhiye，并创建桌面和开始菜单快捷方式。当前账户是管理员时，Windows 可能弹出“用户账户控制”提示，点“是”继续。
 3. 双击桌面上的 **知页** 快捷方式。程序会打开知页控制窗口，并自动在浏览器中打开 http://127.0.0.1:8000。
 4. 第一次使用先到左侧的 **AI 设置** 填 API Key（只使用阅读、批注和本地挖空时可以不填）。
@@ -52,7 +52,7 @@
 
 ### 免安装版（Windows，解压即用，不需要 Python）
 
-dist\知页-1.1.0-免安装版.zip 是打包好的程序文件夹。把它解压到一个可写的文件夹，双击里面的 知页 文件夹中的 知页.exe 即可使用，不需要安装，也不需要 Python；数据默认保存在 %LOCALAPPDATA%\Zhiye，如果该位置不可写会自动改用程序文件夹下的 zhiye-data。请保留整个文件夹（包括 _internal 子文件夹），不要只复制其中的 exe，也不要把它放进只读目录。它同样没有数字签名。
+dist\知页-1.1.1-免安装版.zip 是打包好的程序文件夹。把它解压到一个可写的文件夹，双击里面的 知页 文件夹中的 知页.exe 即可使用，不需要安装，也不需要 Python；数据默认保存在 %LOCALAPPDATA%\Zhiye，如果该位置不可写会自动改用程序文件夹下的 zhiye-data。请保留整个文件夹（包括 _internal 子文件夹），不要只复制其中的 exe，也不要把它放进只读目录。它同样没有数字签名。
 
 ### 从源码运行（需要 Python）
 
@@ -99,7 +99,7 @@ python3 -m venv .venv
 
 ### 安卓版（APK，独立运行）
 
-dist\知页-1.1.0-安卓.apk 是安卓安装包，目前只提供 64 位 ARM（arm64-v8a）版本，支持 Android 7.0 及以上。把 APK 复制到手机，在文件管理器中点击安装；如果系统提示不允许安装未知应用，请按提示为当前文件管理器或浏览器开启权限。安装后桌面上会出现“知页”。
+dist\知页-1.1.1-安卓.apk 是安卓安装包，目前只提供 64 位 ARM（arm64-v8a）版本，支持 Android 7.0 及以上。把 APK 复制到手机，在文件管理器中点击安装；如果系统提示不允许安装未知应用，请按提示为当前文件管理器或浏览器开启权限。安装后桌面上会出现“知页”。
 
 知页会在应用进程内启动完整的本地 Python 服务和网页界面，不需要电脑，也不需要手机安装 Python。资料、批注、签批、题目、对话和 API Key 保存在应用私有目录中，其他应用无法直接访问；卸载应用或在系统设置中“清除数据”会删除这些内容。使用翻译、AI 出题、联网搜题和情景对话时需要联网并提供 API Key；阅读、批注、签批、本地挖空出题和题库作答可以离线使用。
 
@@ -112,15 +112,15 @@ dist\知页-1.1.0-安卓.apk 是安卓安装包，目前只提供 64 位 ARM（a
 dist 文件夹中附带已构建好的产物：
 
 - dist\知页\：免安装程序文件夹（PyInstaller onedir，入口是文件夹里的 知页.exe）。请保留整个文件夹，不要只复制 exe。
-- dist\知页-1.1.0-免安装版.zip：上面的程序文件夹压缩包。
-- dist\知页-1.1.0-安装包.exe：按当前用户安装的一键安装包（NSIS，64 位）。
+- dist\知页-1.1.1-免安装版.zip：上面的程序文件夹压缩包。
+- dist\知页-1.1.1-安装包.exe：按当前用户安装的一键安装包（NSIS，64 位）。
 
 需要重新构建时，在项目根目录执行：
 
 ~~~powershell
 .venv\Scripts\python.exe -m pip install -r requirements-build.txt
 .venv\Scripts\pyinstaller.exe --noconfirm --clean packaging\zhiye.spec
-Compress-Archive -Path dist\知页 -DestinationPath dist\知页-1.1.0-免安装版.zip -Force
+Compress-Archive -Path dist\知页 -DestinationPath dist\知页-1.1.1-免安装版.zip -Force
 ~~~
 
 然后安装 NSIS 3.x（使用其中自带的 makensis 命令），在 packaging 目录执行：
@@ -133,7 +133,7 @@ makensis zhiye.nsi
 
 - packaging\zhiye.spec 负责收集 zhiye/static、packaging/assets 以及运行所需的模块和数据；使用 onedir 生成 dist\知页 文件夹，入口程序不把自身解压到系统临时目录。
 - 程序运行时的临时文件放在数据目录的 temp 文件夹，不依赖系统 TEMP/TMP。
-- packaging\zhiye.nsi 是安装程序脚本，生成的安装包是 ..\dist\知页-1.1.0-安装包.exe。
+- packaging\zhiye.nsi 是安装程序脚本，生成的安装包是 ..\dist\知页-1.1.1-安装包.exe。
 - packaging\make_icon.py 用 Pillow 重新生成 packaging/assets 下的图标；图标已经随源码保存，通常不需要重新生成。
 - 安装版会在 HKCU 注册表写入卸载项，并在开始菜单和桌面创建快捷方式；卸载时删除这些项。它按当前用户安装，不写入 Program Files 或系统级目录；安装包请求 highestAvailable 权限，管理员账户可能看到“用户账户控制”提示。
 - 安装目录默认是 %LOCALAPPDATA%\Programs\Zhiye，数据目录默认是 %LOCALAPPDATA%\Zhiye；如果数据目录不可写，冻结程序会依次尝试程序旁的 zhiye-data 和当前目录的 zhiye-data（优先已有 zhiye.db 的候选）；设置 ZHIYE_DATA_DIR 时数据目录以环境变量为准。
@@ -157,11 +157,11 @@ $env:GRADLE_USER_HOME = "C:\path\to\gradle-home"
 
 如果构建账户的 pip 缓存目录不可写，请保留 `-PzhiyeNoPipCache=true`；它会为 Chaquopy 的 pip 加上 `--no-cache-dir`，避免临时文件重试卡住。
 
-同步任务会把项目根 zhiye 目录下的 Python 源码和 zhiye/static 复制到 android/app/build/generated 下再打包，不会把 data、dist 或 .venv 复制进 APK。产物是 android/app/build/outputs/apk/release/app-release.apk，复制并重命名为 dist/知页-1.1.0-安卓.apk。
+同步任务会把项目根 zhiye 目录下的 Python 源码和 zhiye/static 复制到 android/app/build/generated 下再打包，不会把 data、dist 或 .venv 复制进 APK。产物是 android/app/build/outputs/apk/release/app-release.apk，复制并重命名为 dist/知页-1.1.1-安卓.apk。
 
 APK 的 release 签名配置由 android/app/build.gradle 从 android/keystore.properties 读取，文件包含 storeFile=keystore/zhiye-release.jks、storePassword、keyAlias、keyPassword；密钥文件在 android/keystore/。这两个文件已被 .gitignore 忽略，只用于本地自签名发布，请妥善保管；以后发布更新必须使用同一把密钥，否则不能覆盖安装。
 
-当前构建环境没有安卓真机或模拟器；APK 已检查内容、清单（versionCode 5）、签名和对齐。知识导图完成了桌面与手机视口浏览器验证（AI 生成、手动编辑、拖动/缩放/保存与连线显示、无横向溢出）；此前版本已验证智能最远进度、长主题、夜间模式和按屏翻页等功能。真机上的音量键翻页、WebView 文件选择/导出、权限弹窗和后台进程行为仍需实际安装验证。本包 versionCode 5，沿用同一把本地密钥签名，可直接覆盖安装之前的版本。
+当前构建环境没有安卓真机或模拟器；APK 已检查内容、清单（versionCode 6）、签名和对齐。知识导图完成了桌面与手机视口浏览器验证（AI 生成、手动编辑、拖动/缩放/保存与连线显示、无横向溢出）；此前版本已验证智能最远进度、长主题、夜间模式和按屏翻页等功能。真机上的音量键翻页、WebView 文件选择/导出、权限弹窗和后台进程行为仍需实际安装验证。本包 versionCode 6，沿用同一把本地密钥签名，可直接覆盖安装之前的版本。
 
 ## 配置 AI
 
@@ -229,7 +229,7 @@ $env:ZHIYE_API_KEY = "sk-your-key"
 - 第一次打开时会看到“AI 一键生成”和“从空白开始”。AI 生成需要先在“AI 设置”中配置好 API Key，图标上的“AI 生成导图”或“AI 重新生成”也使用同一个入口；重新生成前会先确认，确认后才会替换当前导图，取消不会改动现有内容。
 - 点击节点会选中它，下方（手机会自动换行）的操作栏可以编辑文字、添加子节点、改六种颜色或删除节点；根节点不能删除。也可以双击节点直接编辑。
 - 拖动节点可以调整位置；拖动空白处平移画布；点右下角的减号、加号缩放，或点“适应”让整张导图回到可见区域。手机上可以用双指缩放。
-- “自动整理”会按层级和连线重新排列节点，适合拖动后觉得太乱时使用。导图最多支持 80 个节点，每个节点的文字最多 120 个字。
+- “自动整理”会按层级和连线重新排列节点，适合拖动后觉得太乱时使用。导图最多支持 200 个节点，每个节点的文字最多 120 个字。AI 一次返回的节点超过上限时，会自动保留前面的 200 个节点并提示已精简，而不是让生成失败。
 
 ### 标记与批注
 
@@ -313,7 +313,7 @@ examples 文件夹中附有可直接导入的示例：
 .venv\Scripts\python.exe -m pytest -q
 ~~~
 
-当前测试共 103 项，覆盖资料解析（TXT、Markdown、HTML、Word、PPT、EPUB、PDF）、本地挖空与判分、网页搜索解析与安全校验、AI 响应解析、桌面启动器的数据目录回退、临时目录与资源目录覆盖、图标检查，以及文件夹分类与旧数据库迁移、已读进度与已读最远进度（含回翻不回退及旧库迁移）、题库、批注、签批存储与校验、知识导图的节点校验与保存、AI 导图生成、设置、对话和联网出题结果数量校验等接口。测试使用临时数据目录，模拟 AI 和网页请求，不访问真实网络，也不使用你的 API Key。这 103 项测试在桌面端的 Pydantic v2 环境通过；Android 版使用 Pydantic v1 / FastAPI 0.115 构建，APK 已检查清单、签名、对齐和包内资源。若要在自己的电脑上验证真实模型，请在设置页填写 Key 并点击“测试连接”，再实际生成一题或开始一段对话。
+当前测试共 108 项，覆盖资料解析（TXT、Markdown、HTML、Word、PPT、EPUB、PDF）、本地挖空与判分、网页搜索解析与安全校验、AI 响应解析、桌面启动器的数据目录回退与浏览器地址版本参数、临时目录与资源目录缓存策略、图标检查，以及文件夹分类与旧数据库迁移、已读进度与已读最远进度（含回翻不回退及旧库迁移）、题库、批注、签批存储与校验、知识导图的节点校验与保存（含 200 节点上限）、AI 导图生成（含超过旧 80 节点上限与超长自动精简）、设置、对话和联网出题结果数量校验等接口。测试使用临时数据目录，模拟 AI 和网页请求，不访问真实网络，也不使用你的 API Key。这 108 项测试在桌面端的 Pydantic v2 环境通过；Android 版使用 Pydantic v1 / FastAPI 0.115 构建，APK 已检查清单、签名、对齐和包内资源。若要在自己的电脑上验证真实模型，请在设置页填写 Key 并点击“测试连接”，再实际生成一题或开始一段对话。
 
 ## 数据、备份与隐私
 

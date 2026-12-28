@@ -8,7 +8,7 @@ from . import ai
 
 MINDMAP_COLORS = ("green", "blue", "amber", "red", "purple", "teal")
 BRANCH_COLORS = ("blue", "amber", "red", "purple", "teal", "green")
-MAX_NODES = 80
+MAX_NODES = 200
 MAX_NODE_TEXT = 120
 MAX_TITLE = 120
 MAX_SOURCE_TEXT = 24000
@@ -186,7 +186,7 @@ def generate_mindmap(settings, doc: dict) -> dict:
     )
     request = (
         "请为下面的学习材料设计知识导图：\n"
-        "1. 根节点概括全文主题，第一层分支 4 到 8 个，总节点 12 到 60 个。\n"
+        "1. 根节点概括全文主题，第一层分支 4 到 8 个，总节点 12 到 60 个（含根节点，最多不能超过 200 个）。\n"
         "2. 每个节点只写一个简短概念（2 到 20 个字），层级不要超过 4 层。\n"
         "3. 使用清晰、准确、适合复习的中文，不要编造材料中没有的重要事实。\n"
         "4. 严格返回如下结构的 JSON，不要添加其它字段：\n"
@@ -204,11 +204,15 @@ def generate_mindmap(settings, doc: dict) -> dict:
         raise ai.AIError("AI 返回的知识导图结构不完整，请重试一次。")
 
     nodes: list[dict] = []
+    truncated = False
     branch_index = 0
     queue: list[tuple[dict, str | None, str, int]] = [
         (data["root"], None, "green", 0)
     ]
     while queue:
+        if len(nodes) >= MAX_NODES:
+            truncated = True
+            break
         raw, parent_id, color, depth = queue.pop(0)
         if not isinstance(raw, dict):
             raise ai.AIError("AI 返回的知识导图节点格式不正确，请重试一次。")
@@ -224,8 +228,6 @@ def generate_mindmap(settings, doc: dict) -> dict:
                 "y": 0.0,
             }
         )
-        if len(nodes) > MAX_NODES:
-            raise ai.AIError(f"AI 生成的导图超过 {MAX_NODES} 个节点，请重试一次。")
         children = raw.get("children")
         if children is None:
             children = []
@@ -249,4 +251,5 @@ def generate_mindmap(settings, doc: dict) -> dict:
         "title": normalize_title(data.get("title"), title),
         "nodes": nodes,
         "source": "ai",
+        "truncated": truncated,
     }

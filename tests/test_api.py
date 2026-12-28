@@ -27,11 +27,15 @@ def test_health_meta_and_empty_library(api):
     home = api.get("/")
     assert home.status_code == 200
     assert "知页" in home.text
+    assert "no-store" in home.headers.get("cache-control", "")
+    static = api.get("/static/styles.css")
+    assert static.status_code == 200
+    assert "no-cache" in static.headers.get("cache-control", "")
 
     assert api.get("/api/health").json() == {
         "ok": True,
         "app": "知页",
-        "version": "1.1.0",
+        "version": "1.1.1",
     }
 
     meta = api.get("/api/meta").json()
@@ -291,6 +295,32 @@ def test_document_ink_roundtrip_validation_and_cascade(api):
 
     assert api.delete("/api/documents/" + doc_id).json() == {"ok": True}
     assert api.get(url).status_code == 404
+
+
+def test_generate_mindmap_supports_more_than_the_old_node_limit(api, monkeypatch):
+    doc = upload_text(api)
+    doc_id = doc["id"]
+    configure_ai(api)
+    payload = {
+        "title": "大导图",
+        "root": {
+            "text": "根",
+            "children": [{"text": f"分支{i}", "children": []} for i in range(100)],
+        },
+    }
+    monkeypatch.setattr(ai, "ask_json", lambda *args, **kwargs: payload)
+    response = api.post("/api/documents/" + doc_id + "/mindmap/generate")
+    assert response.status_code == 200, response.text
+    generated = response.json()["mindmap"]
+    assert len(generated["nodes"]) == 101
+    assert generated["truncated"] is False
+
+    saved = api.put(
+        "/api/documents/" + doc_id + "/mindmap",
+        json={"title": generated["title"], "nodes": generated["nodes"], "source": "ai"},
+    )
+    assert saved.status_code == 200, saved.text
+    assert len(saved.json()["mindmap"]["nodes"]) == 101
 
 
 def test_document_mindmap_crud_generation_and_cascade(api, monkeypatch):

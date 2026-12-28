@@ -52,12 +52,18 @@ def test_normalize_nodes_accepts_tree_and_puts_root_first():
         ([node("a", None), node("b", "a", text="长" * 121)], "不能超过 120 字"),
         ([node("a", None), node("b", "c"), node("c", "b")], "断开的节点"),
         ([node("a", None, x=float("nan"))], "坐标无效"),
-        ([node("a", None)] + [node(f"n{i}", "a") for i in range(80)], "最多支持 80 个节点"),
+        ([node("a", None)] + [node(f"n{i}", "a") for i in range(200)], "最多支持 200 个节点"),
     ],
 )
 def test_normalize_nodes_rejects_invalid_trees(nodes, expected):
     with pytest.raises(ValueError, match=expected):
         mindmap.normalize_nodes(nodes)
+
+
+def test_normalize_nodes_accepts_the_full_limit():
+    nodes = [node("a", None)] + [node(f"n{i}", "a") for i in range(199)]
+    normalized = mindmap.normalize_nodes(nodes)
+    assert len(normalized) == 200
 
 
 def test_generate_mindmap_flattens_tree_with_branch_colors(monkeypatch):
@@ -111,7 +117,9 @@ def test_generate_mindmap_flattens_tree_with_branch_colors(monkeypatch):
     assert len(captured["messages"]) == 2
     assert "细胞呼吸讲义" in captured["messages"][1]["content"]
     assert "有氧呼吸的场所是线粒体" in captured["messages"][1]["content"]
+    assert "最多不能超过 200 个" in captured["messages"][1]["content"]
     assert "第1页" not in captured["messages"][1]["content"]
+    assert result["truncated"] is False
 
 
 def test_generate_mindmap_rejects_invalid_ai_payloads(monkeypatch):
@@ -137,6 +145,40 @@ def test_generate_mindmap_rejects_invalid_ai_payloads(monkeypatch):
     )
     with pytest.raises(ai.AIError, match="结构不正确"):
         mindmap.generate_mindmap(BASE_SETTINGS, {"title": "测试", "blocks": [], "outline": []})
+
+
+def test_generate_mindmap_accepts_more_than_the_old_limit(monkeypatch):
+    payload = {
+        "title": "大导图",
+        "root": {
+            "text": "根",
+            "children": [{"text": f"分支{i}", "children": []} for i in range(100)],
+        },
+    }
+    monkeypatch.setattr(ai, "ask_json", lambda *args, **kwargs: payload)
+    result = mindmap.generate_mindmap(
+        BASE_SETTINGS, {"title": "大文档", "blocks": [], "outline": []}
+    )
+    assert len(result["nodes"]) == 101
+    assert result["truncated"] is False
+
+
+def test_generate_mindmap_trims_trees_over_the_limit(monkeypatch):
+    payload = {
+        "title": "超大导图",
+        "root": {
+            "text": "根",
+            "children": [{"text": f"节点{i}", "children": []} for i in range(250)],
+        },
+    }
+    monkeypatch.setattr(ai, "ask_json", lambda *args, **kwargs: payload)
+    result = mindmap.generate_mindmap(
+        BASE_SETTINGS, {"title": "大文档", "blocks": [], "outline": []}
+    )
+    assert len(result["nodes"]) == 200
+    assert result["truncated"] is True
+    normalized = mindmap.normalize_nodes(result["nodes"])
+    assert len(normalized) == 200
 
 
 def test_sample_text_uses_even_windows_and_skips_page_blocks():

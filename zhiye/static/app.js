@@ -95,7 +95,7 @@
   var MINDMAP_FIT_MAX_ZOOM = 1.1;
   var MINDMAP_SAVE_DELAY = 800;
   var MINDMAP_COLORS = ['green', 'blue', 'amber', 'red', 'purple', 'teal'];
-  var MINDMAP_MAX_NODES = 80;
+  var MINDMAP_MAX_NODES = 200;
   var mindmapReturnScrollY = 0;
   var mindmapNodeEls = {};
   var mindmapNodeHeights = {};
@@ -6004,6 +6004,7 @@
       if (!map || !Array.isArray(map.nodes) || !map.nodes.length) {
         throw new Error('AI 返回的知识导图是空的，请重试一次。');
       }
+      var wasTruncated = !!map.truncated;
       mm.title = map.title || mm.title || '知识导图';
       mm.nodes = mindmapNormalizeLocalNodes(map.nodes);
       mm.source = 'ai';
@@ -6013,7 +6014,9 @@
       renderMindmap();
       applyAutoMindmapLayout({ fit: true, save: false });
       queueMindmapSave();
-      toast('知识导图已生成', 'success');
+      toast(wasTruncated
+        ? '知识导图已生成（内容较多，已精简为 ' + mm.nodes.length + ' 个节点）'
+        : '知识导图已生成', 'success');
     } catch (err) {
       if (seq === mindmapGenerateSeq && String(mm.docId) === String(docId) && state.view === 'mindmap') {
         mm.generating = false;

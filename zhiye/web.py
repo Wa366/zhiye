@@ -49,6 +49,17 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title=APP_NAME, version=APP_VERSION, lifespan=lifespan)
 
 
+@app.middleware("http")
+async def _revalidate_app_shell(request: Request, call_next):
+    response = await call_next(request)
+    path = request.url.path
+    if path == "/":
+        response.headers["Cache-Control"] = "no-store, max-age=0"
+    elif path.startswith("/static/"):
+        response.headers["Cache-Control"] = "no-cache"
+    return response
+
+
 # ------------------------------------------------------------------- helpers
 
 def _client_filename(name: str | None) -> str:
