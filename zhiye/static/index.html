@@ -17,7 +17,7 @@
       } catch (e) {}
     })();
   </script>
-  <link rel="stylesheet" href="/static/styles.css?v=1.3.0">
+  <link rel="stylesheet" href="/static/styles.css?v=1.3.1">
 </head>
 <body>
   <svg xmlns="http://www.w3.org/2000/svg" class="icon-sprite" aria-hidden="true">
@@ -62,6 +62,9 @@
       <button class="brand" id="brand-home" type="button" aria-label="回到书架">
         <span class="brand-mark"><svg class="icon" aria-hidden="true"><use href="#i-bookmark"></use></svg></span>
         <span class="brand-text"><strong>知页</strong><small>把读过的，变成会的</small></span>
+      </button>
+      <button class="nav-item nav-back" id="nav-back" type="button" aria-label="返回上一步" title="返回上一步" disabled>
+        <svg class="icon" aria-hidden="true"><use href="#i-arrow-left"></use></svg><span>返回上一步</span>
       </button>
       <nav class="nav" aria-label="主导航">
         <button class="nav-item active" data-view="library" type="button">
@@ -194,7 +197,7 @@
         <section id="view-reader" class="view" aria-label="阅读">
           <div class="reader-shell">
             <aside class="toc-panel">
-              <button class="link-btn toc-back" id="reader-back" type="button"><svg class="icon" aria-hidden="true"><use href="#i-arrow-left"></use></svg>返回书架</button>
+              <button class="link-btn toc-back" id="reader-back" type="button"><svg class="icon" aria-hidden="true"><use href="#i-arrow-left"></use></svg>返回上一步</button>
               <div class="toc-heading"><span class="eyebrow">CONTENTS</span><h2>目录</h2></div>
               <nav class="toc-list" id="toc-list" aria-label="文档目录"></nav>
             </aside>
@@ -849,6 +852,6 @@
   </div>
 
   <noscript><div class="noscript-note">知页需要启用 JavaScript 才能运行。请在浏览器设置中允许 JavaScript 后刷新页面。</div></noscript>
-  <script src="/static/app.js?v=1.3.0"></script>
+  <script src="/static/app.js?v=1.3.1"></script>
 </body>
 </html>

@@ -56,6 +56,8 @@ public class MainActivity extends Activity {
     private static final long HEALTH_TIMEOUT_MS = 15000L;
     private static final int MAX_FILE_NAME_LENGTH = 120;
     private static final String EXPORT_DEFAULT_NAME = "知页-批注.md";
+    private static final long DOUBLE_BACK_INTERVAL_MS = 2000L;
+    private long lastExitBackAt = 0L;
 
     private WebView webView;
     private View loadingView;
@@ -689,12 +691,43 @@ public class MainActivity extends Activity {
         return super.dispatchKeyEvent(event);
     }
 
+    private void handleExitBack(long pressAt) {
+        if (lastExitBackAt > 0L && pressAt - lastExitBackAt <= DOUBLE_BACK_INTERVAL_MS) {
+            lastExitBackAt = 0L;
+            finish();
+            return;
+        }
+        lastExitBackAt = pressAt;
+        Toast.makeText(this, "再按一次返回键退出知页", Toast.LENGTH_SHORT).show();
+    }
+
     @Override
     public void onBackPressed() {
-        if (webView != null && webView.canGoBack()) {
-            webView.goBack();
-        } else {
-            super.onBackPressed();
+        final long pressAt = SystemClock.elapsedRealtime();
+        if (webView == null) {
+            handleExitBack(pressAt);
+            return;
+        }
+        try {
+            webView.evaluateJavascript(
+                    "(function(){try{return window.zhiyeAndroidBack?window.zhiyeAndroidBack():false;}catch(e){return false;}})()",
+                    new ValueCallback<String>() {
+                        @Override
+                        public void onReceiveValue(String value) {
+                            if ("true".equals(value)) {
+                                lastExitBackAt = 0L;
+                                return;
+                            }
+                            if (webView != null && webView.canGoBack()) {
+                                webView.goBack();
+                                lastExitBackAt = 0L;
+                                return;
+                            }
+                            handleExitBack(pressAt);
+                        }
+                    });
+        } catch (RuntimeException error) {
+            handleExitBack(pressAt);
         }
     }
 

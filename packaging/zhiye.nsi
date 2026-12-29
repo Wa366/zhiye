@@ -5,7 +5,7 @@
 !include "x64.nsh"
 
 !define APP_NAME "知页"
-!define APP_VERSION "1.3.0"
+!define APP_VERSION "1.3.1"
 !define APP_EXE "知页.exe"
 !define APP_PUBLISHER "知页"
 !define APP_REGKEY "Software\Zhiye"
@@ -23,14 +23,14 @@ ShowInstDetails nevershow
 ShowUnInstDetails nevershow
 BrandingText "知页 ${APP_VERSION} · 把读过的，变成会的"
 
-VIProductVersion "1.3.0.0"
+VIProductVersion "1.3.1.0"
 VIAddVersionKey /LANG=2052 "ProductName" "知页"
-VIAddVersionKey /LANG=2052 "FileDescription" "知页 1.3.0 安装程序"
+VIAddVersionKey /LANG=2052 "FileDescription" "知页 1.3.1 安装程序"
 VIAddVersionKey /LANG=2052 "CompanyName" "知页"
 VIAddVersionKey /LANG=2052 "LegalCopyright" "Copyright (C) 2026 知页"
-VIAddVersionKey /LANG=2052 "FileVersion" "1.3.0"
-VIAddVersionKey /LANG=2052 "ProductVersion" "1.3.0"
-VIAddVersionKey /LANG=2052 "OriginalFilename" "知页-1.3.0-安装包.exe"
+VIAddVersionKey /LANG=2052 "FileVersion" "1.3.1"
+VIAddVersionKey /LANG=2052 "ProductVersion" "1.3.1"
+VIAddVersionKey /LANG=2052 "OriginalFilename" "知页-1.3.1-安装包.exe"
 VIAddVersionKey /LANG=2052 "InternalName" "zhiye-setup"
 
 !define MUI_ABORTWARNING

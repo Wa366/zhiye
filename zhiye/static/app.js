@@ -19,6 +19,7 @@
     selection: null,
     uploading: false,
     view: 'library',
+    navHistory: [],
     readerFont: 18,
     docSearch: '',
     folders: [],
@@ -893,12 +894,42 @@
     if (aboutVersion && meta.version) aboutVersion.textContent = '知页 ' + meta.version;
   }
 
+  var NAV_HISTORY_LIMIT = 50;
+
+  function currentNavSnapshot() {
+    var view = state.view;
+    if (!view) return null;
+    var snapshot = { view: view, scrollY: window.scrollY || 0 };
+    if (view === 'reader') {
+      if (!state.currentDoc) return null;
+      snapshot.docId = state.currentDoc.id;
+    } else if (view === 'mindmap') {
+      if (!state.mindmap.docId) return null;
+      snapshot.docId = state.mindmap.docId;
+      snapshot.backView = state.mindmap.backView;
+    }
+    return snapshot;
+  }
+
+  function updateNavBackButton() {
+    var btn = byId('nav-back');
+    if (!btn) return;
+    btn.disabled = state.navHistory.length === 0;
+  }
+
   function showView(view, options) {
     options = options || {};
     var allowed = ['library', 'reader', 'questions', 'dialogues', 'notes', 'vocab', 'sync', 'settings', 'mindmap'];
     if (allowed.indexOf(view) === -1) view = 'library';
     if (view === 'reader' && !state.currentDoc) view = 'library';
     if (view === 'mindmap' && !state.mindmap.docId) view = 'library';
+    if (view !== state.view && !options.fromHistory) {
+      var snapshot = currentNavSnapshot();
+      if (snapshot) {
+        state.navHistory.push(snapshot);
+        while (state.navHistory.length > NAV_HISTORY_LIMIT) state.navHistory.shift();
+      }
+    }
     var leavingSync = state.view === 'sync' && view !== 'sync';
     if (leavingSync) stopSyncPolling();
     var leavingNotes = state.view === 'notes' && view !== 'notes';
@@ -952,7 +983,78 @@
         if (state.currentDoc) updateTocActive();
       });
     }
+    updateNavBackButton();
   }
+
+  function restoreNavSnapshot(snapshot) {
+    if (!snapshot) return;
+    var view = snapshot.view;
+    var y = Number(snapshot.scrollY);
+    if (!isFinite(y) || y < 0) y = 0;
+    if (view === 'reader' && snapshot.docId) {
+      openDocument(snapshot.docId, { fromHistory: true, scrollY: y });
+      return;
+    }
+    if (view === 'mindmap' && snapshot.docId) {
+      openMindmap(snapshot.docId, {
+        backView: snapshot.backView,
+        fromHistory: true,
+        scrollY: y
+      });
+      return;
+    }
+    if (view === 'reader' || view === 'mindmap') view = 'library';
+    showView(view, { fromHistory: true, scroll: false });
+    requestAnimationFrame(function () {
+      requestAnimationFrame(function () {
+        if (state.view === view) window.scrollTo(0, y);
+      });
+    });
+  }
+
+  function navigateBack() {
+    if (state.modalStack.length) {
+      var entry = state.modalStack[state.modalStack.length - 1];
+      if (entry.locked) {
+        toast('正在保存，请稍候。');
+        return true;
+      }
+      entry.token.close();
+      return true;
+    }
+    if (annotationPanelOpen()) {
+      closeAnnotationPanel();
+      return true;
+    }
+    var bar = byId('selection-toolbar');
+    if (bar && !bar.hidden) {
+      hideSelectionToolbar(true);
+      return true;
+    }
+    if (state.view === 'reader' && state.ink.mode) {
+      setInkMode(false);
+      return true;
+    }
+    if (state.view === 'vocab' && state.vocab.review) {
+      if (state.vocab.submitting) {
+        toast('正在提交答案，请稍候。');
+        return true;
+      }
+      vocabExitReview();
+      return true;
+    }
+    if (state.navHistory.length) {
+      var snapshot = state.navHistory.pop();
+      updateNavBackButton();
+      restoreNavSnapshot(snapshot);
+      return true;
+    }
+    return false;
+  }
+
+  window.zhiyeAndroidBack = function () {
+    return navigateBack();
+  };
 
   function bindNavigation() {
     document.querySelectorAll('.nav-item').forEach(function (item) {
@@ -961,6 +1063,8 @@
         if (view) showView(view);
       });
     });
+    var back = byId('nav-back');
+    if (back) back.addEventListener('click', function () { navigateBack(); });
     var brand = byId('brand-home');
     if (brand) brand.addEventListener('click', function () { showView('library'); });
     var aiCard = byId('sidebar-ai-card');
@@ -1368,7 +1472,10 @@
     return ['red', 'amber', 'green', 'blue'].indexOf(color) !== -1 ? color : 'red';
   }
 
-  async function openDocument(id) {
+  async function openDocument(id, options) {
+    options = options || {};
+    var fromHistory = !!options.fromHistory;
+    var restoreScrollY = typeof options.scrollY === 'number' && isFinite(options.scrollY) ? Math.max(0, options.scrollY) : null;
     var seq = ++readerOpenSeq;
     if (state.view === 'reader') flushProgress();
     closeAnnotationPanel();
@@ -1406,14 +1513,17 @@
       renderToc();
       renderAnnotationPanel();
       applyReaderFont();
-      showView('reader', { scroll: false });
+      showView('reader', { scroll: false, fromHistory: fromHistory });
       var targetProgress = savedProgress;
       updateReaderProgressUI(targetProgress);
       requestAnimationFrame(function () {
         requestAnimationFrame(function () {
           if (seq !== readerOpenSeq) return;
-          var max = document.documentElement.scrollHeight - window.innerHeight;
-          window.scrollTo(0, max > 0 ? max * targetProgress : 0);
+          var max = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+          var targetY = restoreScrollY !== null
+            ? Math.min(restoreScrollY, max)
+            : (max > 0 ? max * targetProgress : 0);
+          window.scrollTo(0, targetY);
           setTimeout(function () {
             if (seq === readerOpenSeq) state.readerRestoring = false;
           }, 550);
@@ -2015,7 +2125,9 @@
 
   function bindReaderEvents() {
     var back = byId('reader-back');
-    if (back) back.addEventListener('click', function () { showView('library'); });
+    if (back) back.addEventListener('click', function () {
+      if (!navigateBack()) showView('library', { fromHistory: true });
+    });
     var translateBtn = byId('reader-translate');
     if (translateBtn) translateBtn.addEventListener('click', function () {
       openTranslateModal({ text: '', autoRun: false });
@@ -6417,6 +6529,8 @@
 
   async function openMindmap(docId, options) {
     options = options || {};
+    var fromHistory = !!options.fromHistory;
+    var restoreScrollY = typeof options.scrollY === 'number' && isFinite(options.scrollY) ? Math.max(0, options.scrollY) : null;
     var mm = state.mindmap;
     if (state.view === 'mindmap' && String(mm.docId) === String(docId)) return;
     if (mm.saveTimer) {
@@ -6453,8 +6567,15 @@
     mm.generating = false;
     mm.needsFit = true;
     cancelMindmapInteraction();
-    showView('mindmap');
+    showView('mindmap', { fromHistory: fromHistory });
     renderMindmap();
+    if (restoreScrollY !== null) {
+      requestAnimationFrame(function () {
+        requestAnimationFrame(function () {
+          if (state.view === 'mindmap') window.scrollTo(0, restoreScrollY);
+        });
+      });
+    }
     try {
       var result = await api('/api/documents/' + encodeURIComponent(docId) + '/mindmap', { timeout: 20000 });
       if (String(mm.docId) !== String(docId)) return;
@@ -6483,12 +6604,15 @@
   }
 
   function returnToMindmapBackView() {
+    if (navigateBack()) return;
     var mm = state.mindmap;
     var view = mm.backView === 'reader' && state.currentDoc ? 'reader' : 'library';
     var y = mindmapReturnScrollY || 0;
-    showView(view);
+    showView(view, { fromHistory: true, scroll: false });
     requestAnimationFrame(function () {
-      window.scrollTo(0, y);
+      requestAnimationFrame(function () {
+        if (state.view === view) window.scrollTo(0, y);
+      });
     });
   }
 

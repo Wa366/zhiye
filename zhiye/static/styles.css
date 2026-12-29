@@ -520,6 +520,17 @@ code {
   box-shadow: inset 3px 0 0 #d5a44e;
 }
 
+.nav-back {
+  flex: none;
+  margin-bottom: 2px;
+}
+
+.nav-back:disabled {
+  opacity: 0.38;
+  cursor: default;
+  pointer-events: none;
+}
+
 .nav-item .icon {
   width: 19px;
   height: 19px;
