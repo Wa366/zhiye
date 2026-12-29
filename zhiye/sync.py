@@ -96,10 +96,19 @@ TABLE_SPECS: dict[str, dict[str, Any]] = {
         "columns": ("id", "title", "content", "doc_id", "created_at", "updated_at"),
         "pk": ("id",),
     },
+    "vocab_progress": {
+        "columns": (
+            "word", "level", "seen_count", "correct_count", "wrong_count",
+            "stage", "due_at", "first_asked_at", "last_asked_at", "last_mode",
+            "updated_at",
+        ),
+        "pk": ("word",),
+    },
 }
 TABLE_ORDER = (
     "folders", "documents", "annotations", "questions", "attempts",
     "dialogues", "messages", "document_ink", "mindmaps", "notes",
+    "vocab_progress",
 )
 UNIQUE_TABLES = ("folders", "questions")
 
@@ -735,6 +744,12 @@ def merge_snapshots(local_snapshot: dict, remote_snapshot: dict) -> dict:
     for row in notes:
         if str(row.get("doc_id") or "") and str(row.get("doc_id")) not in doc_ids:
             row["doc_id"] = None
+    # Vocabulary progress is keyed by the word itself. The most recently
+    # reviewed side wins; older records simply do not have this table.
+    vocab_progress = _merge_simple(
+        "vocab_progress", local_tables["vocab_progress"], remote_tables["vocab_progress"],
+        tombstones, "updated_at",
+    )
 
     def sort_rows(table: str, rows: list[dict]) -> list[dict]:
         pk = TABLE_SPECS[table]["pk"]
@@ -755,6 +770,7 @@ def merge_snapshots(local_snapshot: dict, remote_snapshot: dict) -> dict:
             "document_ink": sort_rows("document_ink", ink),
             "mindmaps": sort_rows("mindmaps", mindmaps),
             "notes": sort_rows("notes", notes),
+            "vocab_progress": sort_rows("vocab_progress", vocab_progress),
         },
         "tombstones": sorted(tombstones.values(), key=lambda item: (item["kind"], item["id"])),
     }
@@ -935,6 +951,7 @@ def apply_snapshot(snapshot: dict) -> dict:
             "dialogues": len(tables["dialogues"]),
             "mindmaps": len(tables["mindmaps"]),
             "notes": len(tables["notes"]),
+            "vocab_progress": len(tables["vocab_progress"]),
         }
 
 

@@ -17,7 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import VERSION as PYDANTIC_VERSION, BaseModel, Field, conlist
 from starlette.concurrency import run_in_threadpool
 
-from . import ai, db, mindmap, parsers, quiz, search, sync, update
+from . import ai, db, mindmap, parsers, quiz, search, sync, update, vocab
 from .config import (
     ALLOWED_COLORS,
     APP_NAME,
@@ -300,6 +300,17 @@ class NoteUpdate(BaseModel):
     title: str | None = Field(default=None, max_length=200)
     content: str | None = Field(default=None, max_length=50000)
     doc_id: str | None = None
+
+
+class VocabQuestionRequest(BaseModel):
+    level: str = Field(default="junior", max_length=20)
+    mode: str = Field(default="en2zh", max_length=20)
+    review: bool = False
+
+
+class VocabAnswerRequest(BaseModel):
+    question_id: str = Field(min_length=1, max_length=64)
+    answer: str = Field(default="", max_length=2000)
 
 
 def _model_fields_set(model: BaseModel) -> set[str]:
@@ -979,6 +990,23 @@ def update_download() -> dict:
 @app.post("/api/update/install")
 def update_install() -> dict:
     return update.install_update()
+
+
+# ----------------------------------------------------------------- vocab
+
+@app.get("/api/vocab/overview")
+def vocab_overview() -> dict:
+    return vocab.overview()
+
+
+@app.post("/api/vocab/question")
+def vocab_question(body: VocabQuestionRequest) -> dict:
+    return vocab.start_question(level=body.level, mode=body.mode, review=body.review)
+
+
+@app.post("/api/vocab/answer")
+def vocab_answer(body: VocabAnswerRequest) -> dict:
+    return vocab.answer_question(body.question_id, body.answer)
 
 
 # --------------------------------------------------------------- static app

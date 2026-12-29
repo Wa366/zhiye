@@ -41,6 +41,28 @@
       pollErrorShown: false,
       dismissedVersion: ''
     },
+    vocab: {
+      overview: null,
+      overviewError: '',
+      loadingOverview: false,
+      overviewSeq: 0,
+      level: 'junior',
+      mode: 'en2zh',
+      review: false,
+      question: null,
+      result: null,
+      selected: '',
+      hintShown: false,
+      loadingQuestion: false,
+      submitting: false,
+      requestSeq: 0,
+      draftText: '',
+      draftSentence: '',
+      emptyTitle: '',
+      emptyText: '',
+      emptyAction: '',
+      canStart: false
+    },
     notes: {
       items: [],
       activeId: null,
@@ -873,7 +895,7 @@
 
   function showView(view, options) {
     options = options || {};
-    var allowed = ['library', 'reader', 'questions', 'dialogues', 'notes', 'sync', 'settings', 'mindmap'];
+    var allowed = ['library', 'reader', 'questions', 'dialogues', 'notes', 'vocab', 'sync', 'settings', 'mindmap'];
     if (allowed.indexOf(view) === -1) view = 'library';
     if (view === 'reader' && !state.currentDoc) view = 'library';
     if (view === 'mindmap' && !state.mindmap.docId) view = 'library';
@@ -913,6 +935,7 @@
     else if (view === 'questions') enterQuestions();
     else if (view === 'dialogues') enterDialogues();
     else if (view === 'notes') enterNotes();
+    else if (view === 'vocab') enterVocab();
     else if (view === 'sync') enterSync();
     else if (view === 'settings') renderSettingsForm();
     else if (view === 'mindmap') renderMindmap();
@@ -7438,6 +7461,553 @@
     if (bannerClose) bannerClose.addEventListener('click', dismissUpdateBanner);
   }
 
+  var VOCAB_FALLBACK_LEVELS = [
+    { id: 'junior', name: '初中', label: '初中 1500', count: 1500 },
+    { id: 'senior', name: '高中', label: '高中 3500', count: 3500 },
+    { id: 'cet4', name: '四级', label: '四级', count: 3812 },
+    { id: 'cet6', name: '六级', label: '六级', count: 5370 }
+  ];
+  var VOCAB_FALLBACK_MODES = [
+    { id: 'en2zh', name: '英译汉' },
+    { id: 'zh2en', name: '汉译英' },
+    { id: 'spelling', name: '拼写' },
+    { id: 'sentence', name: '造句' },
+    { id: 'mixed', name: '混合' }
+  ];
+
+  function vocabErrText(err) {
+    return err && err.message ? err.message : '操作失败，请稍后重试。';
+  }
+
+  function vocabPhoneticText(value) {
+    var text = String(value || '').trim();
+    if (!text) return '';
+    if (text.charAt(0) === '/') text = text.slice(1);
+    if (text.charAt(text.length - 1) === '/') text = text.slice(0, -1);
+    return text ? '/' + text + '/' : '';
+  }
+
+  function vocabPhoneticHtml(value) {
+    var text = vocabPhoneticText(value);
+    return text ? '<p class="vocab-phonetic">' + esc(text) + '</p>' : '';
+  }
+
+  function renderVocabPicker() {
+    var st = state.vocab;
+    var overview = st.overview;
+    var levelsEl = byId('vocab-levels');
+    if (levelsEl) {
+      var levels = overview && Array.isArray(overview.levels) && overview.levels.length ? overview.levels : VOCAB_FALLBACK_LEVELS;
+      levelsEl.innerHTML = levels.map(function (level) {
+        var active = st.level === level.id;
+        var progress;
+        if (overview && level.count !== undefined && level.count !== null) {
+          progress = '已练 ' + Number(level.seen || 0) + ' / ' + Number(level.count || 0);
+        } else {
+          progress = st.loadingOverview ? '加载中…' : '已练 —';
+        }
+        return '<button type="button" class="vocab-pill' + (active ? ' is-active' : '') + '" data-vocab-level="' + esc(level.id) + '" aria-pressed="' + (active ? 'true' : 'false') + '">' +
+          '<span class="vocab-pill-name">' + esc(level.label || level.name || level.id) + '</span>' +
+          '<span class="vocab-pill-sub">' + esc(progress) + '</span></button>';
+      }).join('');
+    }
+    var modesEl = byId('vocab-modes');
+    if (modesEl) {
+      var modes = overview && Array.isArray(overview.modes) && overview.modes.length ? overview.modes : VOCAB_FALLBACK_MODES;
+      modesEl.innerHTML = modes.map(function (mode) {
+        var active = st.mode === mode.id;
+        return '<button type="button" class="vocab-pill vocab-mode-pill' + (active ? ' is-active' : '') + '" data-vocab-mode="' + esc(mode.id) + '" aria-pressed="' + (active ? 'true' : 'false') + '">' +
+          esc(mode.name || mode.id) + '</button>';
+      }).join('');
+    }
+  }
+
+  function renderVocabReview() {
+    var st = state.vocab;
+    var overview = st.overview;
+    var statsEl = byId('vocab-stats');
+    var nextEl = byId('vocab-next-due');
+    var stagesEl = byId('vocab-stages');
+    var dueEl = byId('vocab-due');
+    var attrEl = byId('vocab-attribution');
+    if (attrEl) {
+      attrEl.innerHTML = esc((overview && overview.attribution) || '词义与音标来自 ECDICT（MIT）；英语例句来自 Tatoeba（CC BY 2.0 FR），部分例句为知页原创。') + ' <a class="vocab-notice-link" href="/static/third-party-notices.txt" target="_blank" rel="noopener">数据来源与许可</a>';
+    }
+    if (!overview) {
+      if (statsEl) {
+        statsEl.innerHTML =
+          '<div class="vocab-stat"><span>已练</span><strong>—</strong></div>' +
+          '<div class="vocab-stat"><span>待复习</span><strong>—</strong></div>' +
+          '<div class="vocab-stat"><span>学习中</span><strong>—</strong></div>' +
+          '<div class="vocab-stat"><span>已掌握</span><strong>—</strong></div>';
+      }
+      if (nextEl) nextEl.textContent = st.loadingOverview ? '正在读取复习进度…' : '';
+      if (stagesEl) stagesEl.innerHTML = '';
+      if (dueEl) dueEl.innerHTML = st.overviewError ? '<p class="vocab-due-error">复习进度加载失败：' + esc(st.overviewError) + '</p>' : '';
+      return;
+    }
+    var review = overview.review || {};
+    var learned = Number(review.learned || 0);
+    var dueCount = Number(review.due || 0);
+    if (statsEl) {
+      statsEl.innerHTML =
+        '<div class="vocab-stat"><span>已练</span><strong>' + learned + '</strong></div>' +
+        '<div class="vocab-stat"><span>待复习</span><strong>' + dueCount + '</strong></div>' +
+        '<div class="vocab-stat"><span>学习中</span><strong>' + Number(review.learning || 0) + '</strong></div>' +
+        '<div class="vocab-stat"><span>已掌握</span><strong>' + Number(review.mastered || 0) + '</strong></div>';
+    }
+    if (nextEl) {
+      var nextText;
+      if (dueCount > 0) nextText = '现在有 ' + dueCount + ' 个单词到期待复习。';
+      else if (review.next_due_at) nextText = '下次复习：' + formatDateTime(review.next_due_at);
+      else if (learned > 0) nextText = '目前没有到期的复习。';
+      else nextText = '还没有练习记录，答过的单词会按计划回来。';
+      nextEl.textContent = nextText;
+    }
+    if (stagesEl) {
+      var intervals = Array.isArray(overview.intervals) ? overview.intervals : [];
+      var stageRows = Array.isArray(review.stages) ? review.stages : [];
+      var counts = {};
+      stageRows.forEach(function (item) {
+        counts[String(item.stage)] = Number(item.count || 0);
+      });
+      if (!intervals.length) {
+        intervals = stageRows.map(function (item) {
+          return { stage: item.stage, label: item.label };
+        });
+      }
+      stagesEl.innerHTML = '<div class="vocab-stage-title">复习阶梯</div><div class="vocab-stage-grid">' +
+        intervals.map(function (item) {
+          var count = Number(counts[String(item.stage)] || 0);
+          return '<div class="vocab-stage' + (count > 0 ? ' has-words' : '') + '"><span class="vocab-stage-label">' + esc(item.label || '') + '</span><strong>' + count + '</strong></div>';
+        }).join('') + '</div>';
+    }
+    if (dueEl) {
+      var dueHtml = '';
+      if (st.overviewError) dueHtml += '<p class="vocab-due-error">复习进度刷新失败：' + esc(st.overviewError) + '</p>';
+      if (dueCount > 0) {
+        var dueWords = Array.isArray(review.due_words) ? review.due_words : [];
+        var shown = dueWords.slice(0, 10);
+        dueHtml += '<div class="vocab-due-head"><span>到期待复习</span><strong>' + dueCount + '</strong></div>';
+        if (shown.length) {
+          dueHtml += '<ul class="vocab-due-list">' + shown.map(function (item) {
+            return '<li class="vocab-due-item">' +
+              '<span class="vocab-due-word">' + esc(item.word || '') + '</span>' +
+              '<span class="vocab-due-brief" title="' + esc(item.brief || '') + '">' + esc(item.brief || '') + '</span>' +
+              '<span class="vocab-due-stage">第 ' + (Number(item.stage || 0) + 1) + ' 阶</span>' +
+              '</li>';
+          }).join('') + '</ul>';
+          var extra = dueCount - shown.length;
+          if (extra > 0) dueHtml += '<p class="vocab-due-note">仅展示前 ' + shown.length + ' 个，还有 ' + extra + ' 个到期。</p>';
+        }
+      } else {
+        dueHtml += '<div class="vocab-due-empty">' + (learned > 0 ? '目前没有到期的复习。' : '还没有到期单词。答过的单词会进入复习计划。') + '</div>';
+      }
+      dueEl.innerHTML = dueHtml;
+    }
+  }
+
+  function renderVocabHint() {
+    var st = state.vocab;
+    var q = st.question;
+    var btn = byId('vocab-hint-btn');
+    var box = byId('vocab-hint');
+    var text = byId('vocab-hint-text');
+    if (!btn || !box || !text) return;
+    if (!q || !q.hint) {
+      btn.hidden = true;
+      box.hidden = true;
+      return;
+    }
+    btn.hidden = false;
+    btn.textContent = st.hintShown ? '隐藏英文整句提示' : '显示英文整句提示';
+    btn.setAttribute('aria-expanded', st.hintShown ? 'true' : 'false');
+    box.hidden = !st.hintShown;
+    text.textContent = q.hint;
+  }
+
+  function renderVocabQuestion() {
+    var st = state.vocab;
+    var loadingEl = byId('vocab-loading');
+    var emptyEl = byId('vocab-empty');
+    var quizEl = byId('vocab-quiz');
+    if (!loadingEl || !emptyEl || !quizEl) return;
+    if (st.loadingQuestion) {
+      loadingEl.hidden = false;
+      emptyEl.hidden = true;
+      quizEl.hidden = true;
+      return;
+    }
+    if (!st.question) {
+      loadingEl.hidden = true;
+      emptyEl.hidden = false;
+      quizEl.hidden = true;
+      var title = byId('vocab-empty-title');
+      var text = byId('vocab-empty-text');
+      var startBtn = byId('vocab-empty-btn');
+      if (title) title.textContent = st.emptyTitle || '暂时没有题目';
+      if (text) text.textContent = st.emptyText || '';
+      if (startBtn) {
+        startBtn.hidden = !st.canStart;
+        startBtn.textContent = st.emptyAction || '开始练习';
+      }
+      return;
+    }
+    loadingEl.hidden = true;
+    emptyEl.hidden = true;
+    quizEl.hidden = false;
+    var q = st.question;
+    var res = st.result;
+    var prompt = q.prompt || {};
+    var badgeEl = byId('vocab-badge');
+    if (badgeEl) {
+      badgeEl.textContent = q.review ? '综合复习' : (q.is_new ? '新词' : '练习');
+      badgeEl.className = 'vocab-badge' + (q.review ? ' is-review' : (q.is_new ? ' is-new' : ''));
+    }
+    var metaEl = byId('vocab-meta');
+    if (metaEl) metaEl.textContent = (q.mode_name || '') + (q.review ? '' : ' · ' + (q.level_name || ''));
+    var exitBtn = byId('vocab-exit-review');
+    if (exitBtn) exitBtn.hidden = !q.review;
+    var instructionEl = byId('vocab-instruction');
+    if (instructionEl) instructionEl.textContent = q.instruction || '';
+    var promptEl = byId('vocab-prompt');
+    if (promptEl) {
+      var promptHtml;
+      if (q.mode === 'en2zh') {
+        promptHtml = '<div class="vocab-word">' + esc(prompt.word || '') + '</div>' + vocabPhoneticHtml(prompt.phonetic);
+      } else if (q.mode === 'zh2en') {
+        promptHtml = '<p class="vocab-meaning">' + esc(prompt.meaning || '') + '</p>';
+      } else if (q.mode === 'spelling') {
+        var spellPhon = vocabPhoneticText(prompt.phonetic);
+        promptHtml = '<p class="vocab-meaning">' + esc(prompt.meaning || '') + '</p>' +
+          '<p class="vocab-submeta">' + (spellPhon ? esc(spellPhon) + ' · ' : '') + '共 ' + esc(prompt.length || 0) + ' 个字母</p>';
+      } else {
+        promptHtml = '<div class="vocab-word">' + esc(prompt.word || '') + '</div>' + vocabPhoneticHtml(prompt.phonetic) +
+          '<p class="vocab-meaning">' + esc(prompt.meaning || '') + '</p>';
+      }
+      promptEl.innerHTML = promptHtml;
+    }
+    var isChoice = q.input_type === 'choice';
+    var choicesEl = byId('vocab-choices');
+    if (choicesEl) {
+      choicesEl.hidden = !isChoice;
+      if (isChoice) {
+        var options = Array.isArray(q.options) ? q.options : [];
+        choicesEl.innerHTML = options.map(function (opt) {
+          var cls = 'vocab-option';
+          if (res) {
+            if (res.correct_option === opt.id) cls += ' is-correct';
+            else if (res.your_option === opt.id) cls += ' is-wrong';
+          } else if (st.selected === opt.id) {
+            cls += ' is-selected';
+          }
+          var disabled = (res || st.submitting) ? ' disabled' : '';
+          return '<button type="button" class="' + cls + '" data-vocab-option="' + esc(opt.id) + '" aria-pressed="' + (st.selected === opt.id ? 'true' : 'false') + '"' + disabled + '>' +
+            '<span class="vocab-option-key">' + esc(String(opt.id || '').toUpperCase()) + '</span>' +
+            '<span class="vocab-option-text">' + esc(opt.text || '') + '</span></button>';
+        }).join('');
+      } else {
+        choicesEl.innerHTML = '';
+      }
+    }
+    var answerForm = byId('vocab-answer-form');
+    if (answerForm) answerForm.hidden = isChoice || !!res;
+    var answerInput = byId('vocab-answer-input');
+    if (answerInput) {
+      answerInput.hidden = q.input_type !== 'text';
+      answerInput.disabled = !!res || st.submitting;
+      if (q.input_type === 'text' && answerInput.value !== st.draftText) answerInput.value = st.draftText;
+    }
+    var sentenceInput = byId('vocab-sentence-input');
+    if (sentenceInput) {
+      sentenceInput.hidden = q.input_type !== 'sentence';
+      sentenceInput.disabled = !!res || st.submitting;
+      if (q.input_type === 'sentence' && sentenceInput.value !== st.draftSentence) sentenceInput.value = st.draftSentence;
+    }
+    var submitBtn = byId('vocab-submit');
+    if (submitBtn) {
+      submitBtn.disabled = !!res || st.submitting;
+      submitBtn.textContent = st.submitting ? '提交中…' : '提交答案';
+    }
+    renderVocabHint();
+    var feedbackEl = byId('vocab-feedback');
+    if (feedbackEl) {
+      if (!res) {
+        feedbackEl.hidden = true;
+        feedbackEl.innerHTML = '';
+      } else {
+        feedbackEl.hidden = false;
+        var correct = !!res.correct;
+        var phon = vocabPhoneticText(res.phonetic);
+        var html = '<div class="vocab-feedback-head' + (correct ? ' is-correct' : ' is-wrong') + '">' +
+          '<span class="vocab-feedback-mark"><svg class="icon" aria-hidden="true"><use href="#i-' + (correct ? 'check' : 'x') + '"></use></svg></span>' +
+          '<strong>' + (correct ? '答对了' : '再看一遍') + '</strong></div>';
+        html += '<div class="vocab-feedback-answer">' +
+          '<p class="vocab-feedback-word"><strong>' + esc(res.word || '') + '</strong>' + (phon ? ' <span class="vocab-feedback-phonetic">' + esc(phon) + '</span>' : '') + '</p>' +
+          '<p class="vocab-feedback-meaning">' + esc(res.meaning || '') + '</p>';
+        if (isChoice) {
+          html += '<p class="vocab-feedback-line">正确答案：<strong>' + esc(res.answer || '') + '</strong></p>';
+          if (!correct && res.your_answer) html += '<p class="vocab-feedback-line">你的选择：' + esc(res.your_answer) + '</p>';
+        } else if (q.mode === 'spelling') {
+          html += '<p class="vocab-feedback-line">正确拼写：<strong>' + esc(res.word || '') + '</strong></p>';
+          if (!correct && res.your_answer) html += '<p class="vocab-feedback-line">你的拼写：' + esc(res.your_answer) + '</p>';
+        } else {
+          html += '<p class="vocab-feedback-line">目标单词：<strong>' + esc(res.word || '') + '</strong></p>';
+          if (res.your_answer) html += '<p class="vocab-feedback-line">你的句子：' + esc(res.your_answer) + '</p>';
+        }
+        html += '</div>';
+        if (res.example) html += '<div class="vocab-feedback-example"><span class="eyebrow">参考例句</span><p>' + esc(res.example) + '</p></div>';
+        if (res.feedback) html += '<p class="vocab-feedback-note">' + esc(res.feedback) + '</p>';
+        var dueText = formatDateTime(res.next_due_at);
+        html += '<p class="vocab-feedback-schedule">下次复习：' + esc(dueText) + (res.next_interval_label ? '（' + esc(res.next_interval_label) + '后）' : '') + (res.mastered ? ' · 已掌握' : '') + '</p>';
+        feedbackEl.innerHTML = html;
+      }
+    }
+    var nextBtn = byId('vocab-next');
+    if (nextBtn) {
+      nextBtn.hidden = !res;
+      nextBtn.disabled = st.submitting;
+      nextBtn.textContent = q.review ? '下一道复习' : '下一题';
+    }
+  }
+
+  async function loadVocabOverview() {
+    var st = state.vocab;
+    st.overviewSeq += 1;
+    var seq = st.overviewSeq;
+    st.loadingOverview = true;
+    st.overviewError = '';
+    try {
+      var data = await api('/api/vocab/overview', { timeout: 30000 });
+      if (seq !== st.overviewSeq) return;
+      st.overview = data || null;
+    } catch (err) {
+      if (seq !== st.overviewSeq) return;
+      st.overviewError = vocabErrText(err);
+    } finally {
+      if (seq === st.overviewSeq) {
+        st.loadingOverview = false;
+        renderVocabPicker();
+        renderVocabReview();
+      }
+    }
+  }
+
+  async function startVocabQuestion() {
+    var st = state.vocab;
+    if (st.submitting) return;
+    st.requestSeq += 1;
+    var seq = st.requestSeq;
+    st.loadingQuestion = true;
+    st.question = null;
+    st.result = null;
+    st.selected = '';
+    st.draftText = '';
+    st.draftSentence = '';
+    st.hintShown = false;
+    st.emptyTitle = '';
+    st.emptyText = '';
+    st.emptyAction = '';
+    st.canStart = false;
+    renderVocabQuestion();
+    try {
+      var data = await api('/api/vocab/question', {
+        method: 'POST',
+        body: { level: st.level, mode: st.mode, review: !!st.review },
+        timeout: 30000
+      });
+      if (seq !== st.requestSeq) return;
+      st.loadingQuestion = false;
+      st.question = data || null;
+      st.hintShown = false;
+      renderVocabQuestion();
+    } catch (err) {
+      if (seq !== st.requestSeq) return;
+      st.loadingQuestion = false;
+      var message = vocabErrText(err);
+      var noDue = message.indexOf('没有到期的复习单词') !== -1;
+      if (st.review && noDue) {
+        st.review = false;
+        st.emptyTitle = '现在没有到期的复习';
+        st.emptyText = message;
+        st.emptyAction = '开始练习';
+        loadVocabOverview();
+      } else {
+        st.emptyTitle = st.review ? '复习题没有准备好' : '题目没有准备好';
+        st.emptyText = message;
+        st.emptyAction = '再试一次';
+      }
+      st.canStart = true;
+      renderVocabQuestion();
+    }
+  }
+
+  function enterVocab() {
+    var st = state.vocab;
+    loadVocabOverview();
+    renderVocabPicker();
+    renderVocabReview();
+    if (!st.question && !st.loadingQuestion) {
+      if (!st.submitting) startVocabQuestion();
+      else renderVocabQuestion();
+    } else {
+      renderVocabQuestion();
+    }
+  }
+
+  function vocabChooseLevel(levelId) {
+    var st = state.vocab;
+    if (!levelId || st.submitting) return;
+    if (st.level === levelId && !st.review) return;
+    st.level = levelId;
+    st.review = false;
+    st.emptyTitle = '';
+    st.emptyText = '';
+    st.emptyAction = '';
+    st.canStart = false;
+    renderVocabPicker();
+    startVocabQuestion();
+  }
+
+  function vocabChooseMode(modeId) {
+    var st = state.vocab;
+    if (!modeId || st.submitting) return;
+    if (st.mode === modeId && !st.review) return;
+    st.mode = modeId;
+    st.review = false;
+    st.emptyTitle = '';
+    st.emptyText = '';
+    st.emptyAction = '';
+    st.canStart = false;
+    renderVocabPicker();
+    startVocabQuestion();
+  }
+
+  function vocabStartReview() {
+    var st = state.vocab;
+    if (st.submitting) return;
+    st.review = true;
+    st.emptyTitle = '';
+    st.emptyText = '';
+    st.emptyAction = '';
+    st.canStart = false;
+    startVocabQuestion();
+  }
+
+  function vocabExitReview() {
+    var st = state.vocab;
+    if (st.submitting) return;
+    st.review = false;
+    startVocabQuestion();
+  }
+
+  async function submitVocabAnswer(value) {
+    var st = state.vocab;
+    var q = st.question;
+    if (!q || st.submitting || st.result) return;
+    var answer = '';
+    if (q.input_type === 'choice') {
+      if (!value) return;
+      answer = String(value);
+      st.selected = answer;
+    } else if (q.input_type === 'text') {
+      answer = String(st.draftText || '').trim();
+    } else {
+      answer = String(st.draftSentence || '').trim();
+    }
+    if (!answer) {
+      toast(q.input_type === 'sentence' ? '请先写一个英文句子。' : '请先输入答案。', 'error');
+      return;
+    }
+    st.submitting = true;
+    renderVocabQuestion();
+    try {
+      var result = await api('/api/vocab/answer', {
+        method: 'POST',
+        body: { question_id: q.question_id, answer: answer },
+        timeout: 30000
+      });
+      if (st.question !== q) return;
+      st.submitting = false;
+      st.result = result || null;
+      renderVocabQuestion();
+      loadVocabOverview();
+    } catch (err) {
+      if (st.question !== q) return;
+      st.submitting = false;
+      st.selected = '';
+      renderVocabQuestion();
+      toast(vocabErrText(err), 'error');
+    }
+  }
+
+  function bindVocabEvents() {
+    var levelsEl = byId('vocab-levels');
+    if (levelsEl) {
+      levelsEl.addEventListener('click', function (event) {
+        var target = event.target && event.target.closest ? event.target.closest('[data-vocab-level]') : null;
+        if (target) vocabChooseLevel(target.getAttribute('data-vocab-level'));
+      });
+    }
+    var modesEl = byId('vocab-modes');
+    if (modesEl) {
+      modesEl.addEventListener('click', function (event) {
+        var target = event.target && event.target.closest ? event.target.closest('[data-vocab-mode]') : null;
+        if (target) vocabChooseMode(target.getAttribute('data-vocab-mode'));
+      });
+    }
+    var choicesEl = byId('vocab-choices');
+    if (choicesEl) {
+      choicesEl.addEventListener('click', function (event) {
+        var target = event.target && event.target.closest ? event.target.closest('[data-vocab-option]') : null;
+        if (!target || target.disabled) return;
+        submitVocabAnswer(target.getAttribute('data-vocab-option'));
+      });
+    }
+    var textInput = byId('vocab-answer-input');
+    if (textInput) {
+      textInput.addEventListener('input', function () {
+        state.vocab.draftText = textInput.value;
+      });
+    }
+    var sentenceInput = byId('vocab-sentence-input');
+    if (sentenceInput) {
+      sentenceInput.addEventListener('input', function () {
+        state.vocab.draftSentence = sentenceInput.value;
+      });
+      sentenceInput.addEventListener('keydown', function (event) {
+        if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+          event.preventDefault();
+          submitVocabAnswer('');
+        }
+      });
+    }
+    var form = byId('vocab-answer-form');
+    if (form) {
+      form.addEventListener('submit', function (event) {
+        event.preventDefault();
+        var st = state.vocab;
+        if (!st.question || st.submitting || st.result || st.question.input_type === 'choice') return;
+        submitVocabAnswer('');
+      });
+    }
+    var hintBtn = byId('vocab-hint-btn');
+    if (hintBtn) {
+      hintBtn.addEventListener('click', function () {
+        state.vocab.hintShown = !state.vocab.hintShown;
+        renderVocabHint();
+      });
+    }
+    var nextBtn = byId('vocab-next');
+    if (nextBtn) nextBtn.addEventListener('click', function () { startVocabQuestion(); });
+    var emptyBtn = byId('vocab-empty-btn');
+    if (emptyBtn) emptyBtn.addEventListener('click', function () { startVocabQuestion(); });
+    var reviewStart = byId('vocab-review-start');
+    if (reviewStart) reviewStart.addEventListener('click', vocabStartReview);
+    var exitBtn = byId('vocab-exit-review');
+    if (exitBtn) exitBtn.addEventListener('click', vocabExitReview);
+  }
+
   async function init() {
     try {
       var results = await Promise.all([
@@ -7464,6 +8034,7 @@
       bindQuestionEvents();
       bindDialogueEvents();
       bindNotesEvents();
+      bindVocabEvents();
       bindSyncEvents();
       bindUpdateEvents();
       bindSettingsEvents();

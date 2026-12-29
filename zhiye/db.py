@@ -159,6 +159,20 @@ CREATE TABLE IF NOT EXISTS sync_tombstones (
     deleted_at TEXT NOT NULL,
     PRIMARY KEY (kind, id)
 );
+CREATE TABLE IF NOT EXISTS vocab_progress (
+    word TEXT PRIMARY KEY,
+    level TEXT NOT NULL,
+    seen_count INTEGER NOT NULL DEFAULT 0,
+    correct_count INTEGER NOT NULL DEFAULT 0,
+    wrong_count INTEGER NOT NULL DEFAULT 0,
+    stage INTEGER NOT NULL DEFAULT 0,
+    due_at TEXT,
+    first_asked_at TEXT NOT NULL,
+    last_asked_at TEXT NOT NULL,
+    last_mode TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_vocab_progress_due ON vocab_progress(due_at);
 """
 
 

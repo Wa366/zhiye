@@ -17,7 +17,7 @@
       } catch (e) {}
     })();
   </script>
-  <link rel="stylesheet" href="/static/styles.css?v=1.2.2">
+  <link rel="stylesheet" href="/static/styles.css?v=1.3.0">
 </head>
 <body>
   <svg xmlns="http://www.w3.org/2000/svg" class="icon-sprite" aria-hidden="true">
@@ -54,6 +54,7 @@
     <symbol id="i-sync" viewBox="0 0 24 24"><path d="M4 7h13M14 4l3 3-3 3M20 17H7M10 14l-3 3 3 3"/></symbol>
     <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 12a8 8 0 0 0-14.9-3"/><path d="M4 4v5h5"/><path d="M4 12a8 8 0 0 0 14.9 3"/><path d="M20 20v-5h-5"/></symbol>
     <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></symbol>
+    <symbol id="i-vocab" viewBox="0 0 24 24"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5z"/><path d="M4 20.5A2.5 2.5 0 0 1 6.5 18H20v3H6.5A2.5 2.5 0 0 1 4 20.5z"/><path d="m8 8 2 2 4-4"/></symbol>
   </svg>
 
   <div class="app-shell">
@@ -74,6 +75,9 @@
         </button>
         <button class="nav-item" data-view="notes" type="button">
           <svg class="icon" aria-hidden="true"><use href="#i-note"></use></svg><span>记事本</span>
+        </button>
+        <button class="nav-item" data-view="vocab" type="button">
+          <svg class="icon" aria-hidden="true"><use href="#i-vocab"></use></svg><span>百词斩</span>
         </button>
         <button class="nav-item" data-view="sync" type="button">
           <svg class="icon" aria-hidden="true"><use href="#i-sync"></use></svg><span>双端同步</span>
@@ -453,6 +457,93 @@
           <p class="notes-footnote">记事会在双端同步时与资料、批注、题目、对话和导图一起合并；关联的资料被删除后，记事仍会保留为独立记事。AI 设置和 API Key 不会同步。</p>
         </section>
 
+        <!-- 百词斩 -->
+        <section id="view-vocab" class="view" aria-label="百词斩">
+          <div class="page-head">
+            <div>
+              <p class="eyebrow">VOCAB LAB</p>
+              <h1>百词斩</h1>
+              <p class="lead">选好词库和提问方式，每次专注练一个词；答过的单词会按艾宾浩斯遗忘曲线安排复习。</p>
+            </div>
+            <span class="vocab-offline-pill"><svg class="icon" aria-hidden="true"><use href="#i-bookmark"></use></svg>离线词库</span>
+          </div>
+
+          <div class="vocab-layout">
+            <div class="vocab-main">
+              <div class="vocab-picker" aria-label="词库与提问方式">
+                <div class="vocab-picker-row">
+                  <span class="vocab-picker-label">词库</span>
+                  <div class="vocab-pills" id="vocab-levels" role="group" aria-label="词库等级"></div>
+                </div>
+                <div class="vocab-picker-row">
+                  <span class="vocab-picker-label">提问方式</span>
+                  <div class="vocab-pills" id="vocab-modes" role="group" aria-label="提问方式"></div>
+                </div>
+              </div>
+
+              <section class="vocab-card" id="vocab-card" aria-label="单词问答" aria-live="polite">
+                <div class="vocab-card-state" id="vocab-loading">
+                  <span class="vocab-state-icon"><svg class="icon" aria-hidden="true"><use href="#i-sparkles"></use></svg></span>
+                  <strong>正在准备题目…</strong>
+                  <p>第一次打开会加载离线词库，请稍等。</p>
+                </div>
+                <div class="vocab-card-state" id="vocab-empty" hidden>
+                  <span class="vocab-state-icon"><svg class="icon" aria-hidden="true"><use href="#i-info"></use></svg></span>
+                  <strong id="vocab-empty-title">暂时没有题目</strong>
+                  <p id="vocab-empty-text"></p>
+                  <button class="btn primary" id="vocab-empty-btn" type="button" hidden>开始练习</button>
+                </div>
+                <div class="vocab-quiz" id="vocab-quiz" hidden>
+                  <div class="vocab-card-head">
+                    <div class="vocab-card-tags">
+                      <span class="vocab-badge" id="vocab-badge"></span>
+                      <span class="vocab-meta" id="vocab-meta"></span>
+                    </div>
+                    <button class="btn ghost small" id="vocab-exit-review" type="button" hidden>返回练习</button>
+                  </div>
+                  <p class="vocab-instruction" id="vocab-instruction"></p>
+                  <div class="vocab-prompt" id="vocab-prompt"></div>
+                  <div class="vocab-choices" id="vocab-choices" role="group" aria-label="选择答案" hidden></div>
+                  <form class="vocab-answer-form" id="vocab-answer-form" autocomplete="off" hidden>
+                    <input class="vocab-text-input" id="vocab-answer-input" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="120" placeholder="输入英文拼写…" aria-label="输入拼写答案" hidden>
+                    <textarea class="vocab-sentence-input" id="vocab-sentence-input" rows="3" maxlength="2000" placeholder="用目标单词写一个英文句子…" aria-label="输入英文句子" hidden></textarea>
+                    <button class="btn primary" id="vocab-submit" type="submit">提交答案</button>
+                  </form>
+                  <div class="vocab-hint-row">
+                    <button class="btn ghost small" id="vocab-hint-btn" type="button" aria-expanded="false">显示英文整句提示</button>
+                  </div>
+                  <div class="vocab-hint" id="vocab-hint" hidden>
+                    <span class="eyebrow">ENGLISH HINT</span>
+                    <p id="vocab-hint-text"></p>
+                  </div>
+                  <div class="vocab-feedback" id="vocab-feedback" hidden></div>
+                  <div class="vocab-card-actions">
+                    <button class="btn primary" id="vocab-next" type="button" hidden>下一题</button>
+                  </div>
+                </div>
+              </section>
+              <p class="vocab-footnote" id="vocab-attribution"></p>
+            </div>
+
+            <aside class="vocab-side" aria-label="艾宾浩斯复习计划">
+              <section class="vocab-review-card">
+                <div class="vocab-review-head">
+                  <div>
+                    <p class="eyebrow">EBBINGHAUS</p>
+                    <h2>复习计划</h2>
+                  </div>
+                  <button class="btn primary small" id="vocab-review-start" type="button"><svg class="icon" aria-hidden="true"><use href="#i-refresh"></use></svg>开始复习</button>
+                </div>
+                <p class="vocab-review-lead">每次答题都会更新下次复习时间；答对升一阶，答错回到 5 分钟后。</p>
+                <div class="vocab-stats" id="vocab-stats"></div>
+                <p class="vocab-next-due" id="vocab-next-due"></p>
+                <div class="vocab-stages" id="vocab-stages" aria-label="复习间隔阶梯"></div>
+                <div class="vocab-due" id="vocab-due"></div>
+              </section>
+            </aside>
+          </div>
+        </section>
+
         <!-- 双端同步 -->
         <section id="view-sync" class="view" aria-label="双端同步">
           <div class="page-head">
@@ -758,6 +849,6 @@
   </div>
 
   <noscript><div class="noscript-note">知页需要启用 JavaScript 才能运行。请在浏览器设置中允许 JavaScript 后刷新页面。</div></noscript>
-  <script src="/static/app.js?v=1.2.2"></script>
+  <script src="/static/app.js?v=1.3.0"></script>
 </body>
 </html>
