@@ -17,7 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import VERSION as PYDANTIC_VERSION, BaseModel, Field, conlist
 from starlette.concurrency import run_in_threadpool
 
-from . import ai, db, mindmap, parsers, quiz, search, sync, update, vocab
+from . import ai, db, exports, mindmap, parsers, quiz, search, sync, update, vocab
 from .config import (
     ALLOWED_COLORS,
     APP_NAME,
@@ -615,6 +615,16 @@ def save_document_ink(doc_id: str, body: InkUpdate) -> dict:
 
 # -------------------------------------------------------------- mindmap
 
+@app.get("/api/mindmaps/export.zip")
+def export_mindmaps_zip() -> Response:
+    payload = exports.build_mindmaps_zip(db.list_mindmaps())
+    filename = f"知页-知识导图-{datetime.now().strftime('%Y%m%d-%H%M%S')}.zip"
+    headers = {
+        "Content-Disposition": "attachment; filename=mindmaps.zip; filename*=UTF-8''" + quote(filename)
+    }
+    return Response(content=payload, media_type="application/zip", headers=headers)
+
+
 @app.get("/api/documents/{doc_id}/mindmap")
 def get_document_mindmap(doc_id: str) -> dict:
     _require_doc(doc_id)
@@ -685,6 +695,16 @@ def delete_annotation(annotation_id: str) -> dict:
 @app.get("/api/notes")
 def list_notes() -> dict:
     return {"notes": db.list_notes()}
+
+
+@app.get("/api/notes/export.zip")
+def export_notes_zip() -> Response:
+    payload = exports.build_notes_zip(db.list_notes())
+    filename = f"知页-记事本-{datetime.now().strftime('%Y%m%d-%H%M%S')}.zip"
+    headers = {
+        "Content-Disposition": "attachment; filename=notes.zip; filename*=UTF-8''" + quote(filename)
+    }
+    return Response(content=payload, media_type="application/zip", headers=headers)
 
 
 @app.get("/api/notes/{note_id}")

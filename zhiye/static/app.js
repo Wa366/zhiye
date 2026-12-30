@@ -4867,6 +4867,48 @@
     });
   }
 
+  function triggerExportDownload(url) {
+    var link = document.createElement('a');
+    link.href = url;
+    link.setAttribute('download', '');
+    link.style.display = 'none';
+    document.body.appendChild(link);
+    try {
+      link.click();
+    } finally {
+      window.setTimeout(function () {
+        if (link.parentNode) link.parentNode.removeChild(link);
+      }, 1000);
+    }
+  }
+
+  async function exportNotes() {
+    var notes = state.notes;
+    if (!notes.loaded || notes.loading) {
+      toast('记事还在加载，请稍后再试。', 'info');
+      return;
+    }
+    if (!notes.items.length) {
+      toast('还没有可以导出的记事。', 'info');
+      return;
+    }
+    var btn = byId('notes-export');
+    try {
+      await flushNotesSave();
+    } catch (err) {
+      setNotesMessage(err && err.message ? err.message : '保存记事失败，请稍后重试。', 'error');
+      return;
+    }
+    setBusy(btn, true, '准备导出…');
+    try {
+      triggerExportDownload('/api/notes/export.zip');
+      setNotesMessage('已开始导出记事本 ZIP：按关联资料分文件夹整理全部记事。', 'success');
+      toast('已开始导出记事本 ZIP。', 'success');
+    } finally {
+      setBusy(btn, false);
+    }
+  }
+
   function selectNote(id) {
     var notes = state.notes;
     if (!id || String(id) === String(notes.activeId)) return Promise.resolve();
@@ -4970,6 +5012,8 @@
   }
 
   function bindNotesEvents() {
+    var exportBtn = byId('notes-export');
+    if (exportBtn) exportBtn.addEventListener('click', exportNotes);
     var newBtn = byId('notes-new');
     if (newBtn) newBtn.addEventListener('click', createNote);
     var emptyNew = byId('notes-empty-new');
@@ -6186,6 +6230,8 @@
     if (blank) blank.disabled = busy;
     var arrange = byId('mindmap-arrange');
     if (arrange) arrange.disabled = !hasNodes || busy;
+    var exportBtn = byId('mindmap-export');
+    if (exportBtn) exportBtn.disabled = busy;
     updateMindmapSaveState();
     updateMindmapSelectionUi();
   }
@@ -7078,9 +7124,32 @@
     setMindmapZoom(mm.zoom * factor, e.clientX, e.clientY);
   }
 
+  async function exportMindmaps() {
+    var mm = state.mindmap;
+    if (mm.loading || mm.generating) {
+      toast(mm.generating ? 'AI 正在生成导图，请稍后再导出。' : '知识导图还在加载，请稍后再试。', 'info');
+      return;
+    }
+    var btn = byId('mindmap-export');
+    try {
+      await flushMindmapSave();
+    } catch (err) {
+      return;
+    }
+    setBusy(btn, true, '准备导出…');
+    try {
+      triggerExportDownload('/api/mindmaps/export.zip');
+      toast('已开始导出知识导图 ZIP。', 'success');
+    } finally {
+      setBusy(btn, false);
+    }
+  }
+
   function bindMindmapEvents() {
     var back = byId('mindmap-back');
     if (back) back.addEventListener('click', returnToMindmapBackView);
+    var exportBtn = byId('mindmap-export');
+    if (exportBtn) exportBtn.addEventListener('click', exportMindmaps);
     var arrange = byId('mindmap-arrange');
     if (arrange) arrange.addEventListener('click', function () {
       if (!state.mindmap.nodes.length) return;

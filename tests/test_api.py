@@ -35,7 +35,7 @@ def test_health_meta_and_empty_library(api):
     assert api.get("/api/health").json() == {
         "ok": True,
         "app": "知页",
-        "version": "1.3.1",
+        "version": "1.4.0",
     }
 
     meta = api.get("/api/meta").json()

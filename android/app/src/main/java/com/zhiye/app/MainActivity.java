@@ -56,6 +56,9 @@ public class MainActivity extends Activity {
     private static final long HEALTH_TIMEOUT_MS = 15000L;
     private static final int MAX_FILE_NAME_LENGTH = 120;
     private static final String EXPORT_DEFAULT_NAME = "知页-批注.md";
+    private static final String NOTES_ZIP_NAME = "知页-记事本.zip";
+    private static final String MINDMAP_ZIP_NAME = "知页-知识导图.zip";
+    private static final String BATCH_ZIP_NAME = "知页-批量导出.zip";
     private static final long DOUBLE_BACK_INTERVAL_MS = 2000L;
     private long lastExitBackAt = 0L;
 
@@ -344,6 +347,11 @@ public class MainActivity extends Activity {
         }
         if (isLocalUrl(uri)) {
             String path = uri.getPath();
+            String zipName = zipExportName(path);
+            if (zipName != null) {
+                beginDownload(uri.toString(), null, "application/zip", zipName);
+                return true;
+            }
             if (path != null && path.endsWith("/export")) {
                 beginDownload(uri.toString(), null, "text/markdown", EXPORT_DEFAULT_NAME);
                 return true;
@@ -356,6 +364,19 @@ public class MainActivity extends Activity {
             openExternal(uri);
         }
         return true;
+    }
+
+    private String zipExportName(String path) {
+        if (path == null || !path.endsWith("/export.zip")) {
+            return null;
+        }
+        if (path.startsWith("/api/notes/")) {
+            return NOTES_ZIP_NAME;
+        }
+        if (path.startsWith("/api/mindmaps/")) {
+            return MINDMAP_ZIP_NAME;
+        }
+        return BATCH_ZIP_NAME;
     }
 
     private void openExternal(Uri uri) {
@@ -379,9 +400,13 @@ public class MainActivity extends Activity {
         }
 
         String path = uri.getPath();
-        if ((preferredName == null || preferredName.trim().isEmpty())
-                && path != null && path.endsWith("/export")) {
-            preferredName = EXPORT_DEFAULT_NAME;
+        if (preferredName == null || preferredName.trim().isEmpty()) {
+            String zipName = zipExportName(path);
+            if (zipName != null) {
+                preferredName = zipName;
+            } else if (path != null && path.endsWith("/export")) {
+                preferredName = EXPORT_DEFAULT_NAME;
+            }
         }
 
         String fileName = preferredName;
@@ -394,8 +419,12 @@ public class MainActivity extends Activity {
         fileName = sanitizeFileName(fileName);
 
         String mime = normalizeMime(mimeType);
-        if ("application/octet-stream".equals(mime) && path != null && path.endsWith("/export")) {
-            mime = "text/markdown";
+        if ("application/octet-stream".equals(mime) && path != null) {
+            if (path.endsWith("/export")) {
+                mime = "text/markdown";
+            } else if (path.endsWith("/export.zip")) {
+                mime = "application/zip";
+            }
         }
 
         pendingDownloadUrl = url;

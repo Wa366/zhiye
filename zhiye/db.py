@@ -720,6 +720,40 @@ def save_mindmap(doc_id: str, title: str, nodes: list, source: str) -> dict:
     }
 
 
+def list_mindmaps() -> list[dict]:
+    """List every saved mindmap together with its document title for batch export."""
+    with connect() as conn:
+        rows = conn.execute(
+            "SELECT m.doc_id, m.title, m.nodes_json, m.source, m.created_at, m.updated_at, "
+            "COALESCE(d.title, '') AS doc_title "
+            "FROM mindmaps m LEFT JOIN documents d ON d.id = m.doc_id"
+        ).fetchall()
+    result = []
+    for row in rows:
+        nodes = _json(row["nodes_json"], [])
+        if not isinstance(nodes, list):
+            nodes = []
+        result.append(
+            {
+                "doc_id": row["doc_id"],
+                "doc_title": row["doc_title"],
+                "title": row["title"],
+                "nodes": nodes,
+                "source": row["source"],
+                "created_at": row["created_at"],
+                "updated_at": row["updated_at"],
+            }
+        )
+    result.sort(
+        key=lambda item: (
+            (item["doc_title"] or "未命名资料").casefold(),
+            (item["title"] or "知识导图").casefold(),
+            str(item["doc_id"] or ""),
+        )
+    )
+    return result
+
+
 # -------------------------------------------------------------- annotations
 
 def create_annotation(doc_id: str, block_id: str, start: int, end: int, note: str, color: str) -> dict:
