@@ -4902,8 +4902,8 @@
     setBusy(btn, true, '准备导出…');
     try {
       triggerExportDownload('/api/notes/export.zip');
-      setNotesMessage('已开始导出记事本 ZIP：按关联资料分文件夹整理全部记事。', 'success');
-      toast('已开始导出记事本 ZIP。', 'success');
+      setNotesMessage('已开始导出记事本 ZIP：按关联资料分文件夹整理全部记事，每篇记事为 .txt 纯文本。', 'success');
+      toast('已开始导出记事本 ZIP（.txt 纯文本）。', 'success');
     } finally {
       setBusy(btn, false);
     }

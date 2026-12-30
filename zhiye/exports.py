@@ -1,7 +1,7 @@
-"""批量导出：记事本按资料分类的 Markdown ZIP 与知识导图 SVG/Markdown ZIP。
+"""批量导出：记事本按资料分类的纯文本 ZIP 与知识导图 SVG/Markdown ZIP。
 
 这里只负责把数据库已经整理好的字段转成字节流，不读写文件、不访问网络。
-导出内容是完全自包含的文本文件：记事本为 Markdown，知识导图为树形 Markdown 大纲
+导出内容是完全自包含的文本文件：记事本为 .txt 纯文本，知识导图为树形 Markdown 大纲
 和保留节点布局、配色与连线结构的 SVG。
 """
 from __future__ import annotations
@@ -15,7 +15,7 @@ from xml.sax.saxutils import escape as _xml_escape
 
 NOTES_ROOT = "记事本"
 MINDMAP_ROOT = "知识导图"
-NOTES_INDEX_NAME = "记事本索引.md"
+NOTES_INDEX_NAME = "记事本索引.txt"
 MINDMAP_INDEX_NAME = "知识导图索引.md"
 NOTES_DOCS_FOLDER = "按资料分类"
 NOTES_UNLINKED_FOLDER = "未关联资料"
@@ -109,7 +109,8 @@ def _zip_text_files(files: list[tuple[str, str]]) -> bytes:
     return buffer.getvalue()
 
 
-def _note_markdown(note: dict) -> str:
+def _note_text(note: dict) -> str:
+    """把一条记事写成可直接用记事本打开的 .txt 纯文本，不使用 Markdown 标记。"""
     title = _one_line(note.get("title")) or "未命名记事"
     has_doc = bool(note.get("doc_id"))
     doc_title = _one_line(note.get("doc_title"))
@@ -121,14 +122,14 @@ def _note_markdown(note: dict) -> str:
     if not body.strip():
         body = "（无正文）"
     lines = [
-        f"# {title}",
+        f"标题：{title}",
         "",
-        f"- 关联资料：{linked}",
-        f"- 创建时间：{_display_time(note.get('created_at'))}",
-        f"- 最后修改：{_display_time(note.get('updated_at'))}",
-        f"- 原记事 ID：{note.get('id') or '未记录'}",
+        f"关联资料：{linked}",
+        f"创建时间：{_display_time(note.get('created_at'))}",
+        f"最后修改：{_display_time(note.get('updated_at'))}",
+        f"原记事 ID：{note.get('id') or '未记录'}",
         "",
-        "---",
+        "----------------------------------------",
         "",
         body.strip(),
         "",
@@ -176,10 +177,11 @@ def build_notes_zip(notes: list[dict], *, now: datetime | None = None) -> bytes:
 
     files: list[tuple[str, str]] = []
     index_lines = [
-        "# 记事本索引",
+        "记事本索引",
+        "==========",
         "",
-        f"- 导出时间：{_export_time(export_dt)}",
-        f"- 记事总数：{len(all_notes)}",
+        f"导出时间：{_export_time(export_dt)}",
+        f"记事总数：{len(all_notes)}",
     ]
     if not all_notes:
         index_lines.extend(["", "当前没有可以导出的记事。", ""])
@@ -188,8 +190,8 @@ def build_notes_zip(notes: list[dict], *, now: datetime | None = None) -> bytes:
 
     linked_count = sum(len(group["notes"]) for group in linked_groups)
     unlinked_count = len(unlinked["notes"]) if unlinked else 0
-    index_lines.append(f"- 关联资料：{len(linked_groups)} 份（{linked_count} 条记事）")
-    index_lines.append(f"- 未关联资料：{unlinked_count} 条记事")
+    index_lines.append(f"关联资料：{len(linked_groups)} 份（{linked_count} 条记事）")
+    index_lines.append(f"未关联资料：{unlinked_count} 条记事")
 
     folder_allocator = _NameAllocator()
     folders: list[dict] = []
@@ -199,9 +201,9 @@ def build_notes_zip(notes: list[dict], *, now: datetime | None = None) -> bytes:
         rendered_notes = []
         for note in _sorted_notes(group["notes"]):
             base = _safe_segment(note.get("title"), "未命名记事")
-            filename = name_allocator.take(base, ".md")
+            filename = name_allocator.take(base, ".txt")
             arcname = f"{NOTES_ROOT}/{NOTES_DOCS_FOLDER}/{folder}/{filename}"
-            files.append((arcname, _note_markdown(note)))
+            files.append((arcname, _note_text(note)))
             rendered_notes.append(
                 (_one_line(note.get("title")) or "未命名记事", arcname)
             )
@@ -212,25 +214,24 @@ def build_notes_zip(notes: list[dict], *, now: datetime | None = None) -> bytes:
         name_allocator = _NameAllocator()
         for note in _sorted_notes(unlinked["notes"]):
             base = _safe_segment(note.get("title"), "未命名记事")
-            filename = name_allocator.take(base, ".md")
+            filename = name_allocator.take(base, ".txt")
             arcname = f"{NOTES_ROOT}/{NOTES_UNLINKED_FOLDER}/{filename}"
-            files.append((arcname, _note_markdown(note)))
+            files.append((arcname, _note_text(note)))
             unlinked_notes.append(
                 (_one_line(note.get("title")) or "未命名记事", arcname)
             )
 
     if folders:
-        index_lines.extend(["", f"## {NOTES_DOCS_FOLDER}", ""])
+        index_lines.extend(["", f"{NOTES_DOCS_FOLDER}", "----------------", ""])
         for folder in folders:
-            index_lines.append(f"### {folder['title']}（{len(folder['notes'])} 条）")
-            index_lines.append("")
+            index_lines.append(f"{folder['title']}（{len(folder['notes'])} 条）")
             for title, arcname in folder["notes"]:
-                index_lines.append(f"- {title} — {arcname}")
+                index_lines.append(f"  {title} — {arcname}")
             index_lines.append("")
     if unlinked_notes:
-        index_lines.extend(["", f"## {NOTES_UNLINKED_FOLDER}（{len(unlinked_notes)} 条）", ""])
+        index_lines.extend(["", f"{NOTES_UNLINKED_FOLDER}（{len(unlinked_notes)} 条）", "----------------", ""])
         for title, arcname in unlinked_notes:
-            index_lines.append(f"- {title} — {arcname}")
+            index_lines.append(f"  {title} — {arcname}")
 
     files.insert(0, (f"{NOTES_ROOT}/{NOTES_INDEX_NAME}", "\n".join(index_lines).strip() + "\n"))
     return _zip_text_files(files)

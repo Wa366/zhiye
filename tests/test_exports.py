@@ -97,34 +97,41 @@ def test_build_notes_zip_groups_linked_and_unlinked_with_unique_files():
     with _read_zip(data) as archive:
         names = set(archive.namelist())
         assert names == {
-            "记事本/记事本索引.md",
-            "记事本/按资料分类/细胞呼吸/第一条.md",
-            "记事本/按资料分类/细胞呼吸/第一条 (2).md",
-            "记事本/按资料分类/同名资料/第二个.md",
-            "记事本/按资料分类/同名资料 (2)/第三个.md",
-            "记事本/未关联资料/A_B_.md",
-            "记事本/未关联资料/_CON.md",
-            "记事本/未关联资料/未命名记事.md",
+            "记事本/记事本索引.txt",
+            "记事本/按资料分类/细胞呼吸/第一条.txt",
+            "记事本/按资料分类/细胞呼吸/第一条 (2).txt",
+            "记事本/按资料分类/同名资料/第二个.txt",
+            "记事本/按资料分类/同名资料 (2)/第三个.txt",
+            "记事本/未关联资料/A_B_.txt",
+            "记事本/未关联资料/_CON.txt",
+            "记事本/未关联资料/未命名记事.txt",
         }
-        index = archive.read("记事本/记事本索引.md").decode("utf-8")
-        assert "- 记事总数：7" in index
-        assert "- 关联资料：3 份（4 条记事）" in index
-        assert "- 未关联资料：3 条记事" in index
-        assert "### 细胞呼吸（2 条）" in index
-        assert "### 同名资料（1 条）" in index
-        assert "## 未关联资料（3 条）" in index
+        assert all(name.endswith(".txt") for name in names)
+        index = archive.read("记事本/记事本索引.txt").decode("utf-8")
+        assert "记事总数：7" in index
+        assert "关联资料：3 份（4 条记事）" in index
+        assert "未关联资料：3 条记事" in index
+        assert "细胞呼吸（2 条）" in index
+        assert "同名资料（1 条）" in index
+        assert "未关联资料（3 条）" in index
+        assert "# 记事本索引" not in index
+        assert "## " not in index
+        assert "### " not in index
 
-        latest = archive.read("记事本/按资料分类/细胞呼吸/第一条.md").decode("utf-8")
+        latest = archive.read("记事本/按资料分类/细胞呼吸/第一条.txt").decode("utf-8")
         older = archive.read(
-            "记事本/按资料分类/细胞呼吸/第一条 (2).md"
+            "记事本/按资料分类/细胞呼吸/第一条 (2).txt"
         ).decode("utf-8")
+        assert latest.startswith("标题：第一条\n\n关联资料：细胞呼吸\n")
         assert "内容二" in latest
         assert "内容一" in older
         assert "关联资料：细胞呼吸" in older
         assert "原记事 ID：n1" in older
         assert "第二行" in older
+        assert "# 第一条" not in older
+        assert "- 关联资料：" not in older
 
-        unlinked = archive.read("记事本/未关联资料/未命名记事.md").decode("utf-8")
+        unlinked = archive.read("记事本/未关联资料/未命名记事.txt").decode("utf-8")
         assert "关联资料：未关联资料" in unlinked
         assert "（无正文）" in unlinked
 
@@ -191,7 +198,7 @@ def test_build_mindmaps_zip_renders_svg_and_outline():
 
 def test_empty_exports_still_return_valid_zip():
     for builder, index_name, phrase in (
-        (exports.build_notes_zip, "记事本/记事本索引.md", "当前没有可以导出的记事。"),
+        (exports.build_notes_zip, "记事本/记事本索引.txt", "当前没有可以导出的记事。"),
         (exports.build_mindmaps_zip, "知识导图/知识导图索引.md", "当前没有可以导出的知识导图。"),
     ):
         with _read_zip(builder([], now=FIXED_NOW)) as archive:
@@ -228,13 +235,13 @@ def test_notes_export_api_returns_grouped_zip(api):
         names = set(archive.namelist())
         folder = "记事本/按资料分类/" + doc["title"]
         assert names == {
-            "记事本/记事本索引.md",
-            folder + "/课堂笔记.md",
-            folder + "/复习要点.md",
-            "记事本/未关联资料/独立记事.md",
+            "记事本/记事本索引.txt",
+            folder + "/课堂笔记.txt",
+            folder + "/复习要点.txt",
+            "记事本/未关联资料/独立记事.txt",
         }
-        index = archive.read("记事本/记事本索引.md").decode("utf-8")
-        assert "### " + doc["title"] + "（2 条）" in index
+        index = archive.read("记事本/记事本索引.txt").decode("utf-8")
+        assert doc["title"] + "（2 条）" in index
         assert "独立记事" in index
 
     # The export route must win over the /api/notes/{note_id} route.
